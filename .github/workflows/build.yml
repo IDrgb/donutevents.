@@ -8,11 +8,41 @@ jobs:
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: 25
-      - run: cp Events.java donutevents-26.2/src/main/java/dn/Events.java
+          java-version: |
+            21
+            25
+      - name: Make 1.21.11 copy
+        run: |
+          cat > port.py <<'PY'
+          import re, shutil
+          shutil.copytree('donutevents-26.2', 'p1211')
+          def edit(path, pairs):
+              s = open(path).read()
+              for a, b in pairs: s = s.replace(a, b)
+              open(path, 'w').write(s)
+          j = 'p1211/src/main/java/dn/Events.java'
+          shutil.copy('Events.java', j)
+          s = open(j).read()
+          s = re.sub(r'p\.sendSystemMessage\((.*?)\);', r'p.displayClientMessage(\1, false);', s, flags=re.S)
+          open(j, 'w').write(s)
+          edit(j, [('GuiGraphicsExtractor', 'GuiGraphics'), ('g.text(', 'g.drawString('), ('extractRenderState', 'render'),
+              ('ClientCommands', 'ClientCommandManager'), ('gui.setScreen(', 'setScreen('), ('client.gui.screen()', 'client.screen')])
+          edit('p1211/build.gradle', [('fabric-loom\'', 'fabric-loom-remap\''), ('0.161.2+26.2', '0.141.7+1.21.11'),
+              ('com.mojang:minecraft:26.2"', 'com.mojang:minecraft:1.21.11"\n    mappings loom.officialMojangMappings()'),
+              ('implementation "', 'modImplementation "'), ('of(25)', 'of(21)')])
+          edit('p1211/src/main/resources/fabric.mod.json', [('"26.2"', '"1.21.11"')])
+          PY
+          python3 port.py
+          cp Events.java donutevents-26.2/src/main/java/dn/Events.java
       - run: sh gradlew build
         working-directory: donutevents-26.2
       - uses: actions/upload-artifact@v4
         with:
-          name: mod
+          name: mod-26.2
           path: donutevents-26.2/build/libs/*.jar
+      - run: sh gradlew build
+        working-directory: p1211
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mod-1.21.11
+          path: p1211/build/libs/*.jar
