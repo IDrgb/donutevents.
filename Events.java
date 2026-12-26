@@ -4,6 +4,7 @@ import com.mojang.brigadier.arguments.*;
 import net.fabricmc.api.ClientModInitializer;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import net.minecraft.client.gui.components.Button;
+import net.minecraft.client.gui.components.EditBox;
 import net.minecraft.client.gui.screens.Screen;
 import net.fabricmc.fabric.api.client.command.v2.ClientCommandRegistrationCallback;
 import net.fabricmc.fabric.api.client.message.v1.ClientReceiveMessageEvents;
@@ -29,7 +30,7 @@ import java.util.regex.*;
 import static net.fabricmc.fabric.api.client.command.v2.ClientCommands.*;
 
 public class Events implements ClientModInitializer {
-    enum Mode { NONE, RACE, GUESS, SCRAMBLE, AUCTION, BRIDGE, LAST, SWEEPER, TUMBLE, HILL, WARDEN, CREEPER, LAVA }
+    enum Mode { NONE, RACE, GUESS, SCRAMBLE, AUCTION, BRIDGE, LAST, SWEEPER, TUMBLE, HILL, WARDEN, CREEPER, LAVA, BUMPER, TNT, ANVIL, SPLEEF, ELYTRA }
     Mode mode = Mode.NONE;
     final Random rng = new Random();
     final Map<String, Integer> racers = new LinkedHashMap<>();
@@ -47,6 +48,10 @@ public class Events implements ClientModInitializer {
     static final String[] TABS = {"All", "Elim", "Race", "Brain", "Other"};
     // label, command, tab, preview text
     static final String[][] GAMES = {
+        {"Elytra Race", "gw elytra", "Race", "Fly to the finish"},
+        {"TNT Tag", "gw tnt", "Elim", "Don't hold the TNT"}, {"Anvil Drop", "gw anvil", "Elim", "Watch your head"},
+        {"Spleef", "gw spleef", "Elim", "The floor gets dug out"},
+        {"Bumper Cars", "gw bumper", "Elim", "Get bumped off and out"},
         {"Warden Escape", "gw warden", "Elim", "Loud players get boomed"}, {"Creeper Panic", "gw creeper", "Elim", "Creeper blows you out"},
         {"Lava Floor", "gw lava", "Elim", "Don't fall in the lava"}, {"Sweeper", "gw sweeper", "Elim", "Jump the spinning bar"},
         {"Last Standing", "gw last", "Elim", "Survive every round"}, {"Glass Bridge", "gw bridge", "Elim", "Pick the safe pane"},
@@ -85,7 +90,7 @@ public class Events implements ClientModInitializer {
         @Override
         protected void init() {
             shown.clear();
-            int x = width / 2 - 190, y = height / 2 - 120;
+            int x = width / 2 - 190, y = height / 2 - 132;
             for (int t = 0; t < TABS.length; t++) {
                 String name = TABS[t];
                 addRenderableWidget(Button.builder(Component.literal((name.equals(tab) ? "§e§l" : "§7") + name), b -> {
@@ -97,14 +102,31 @@ public class Events implements ClientModInitializer {
                 picking = true;
                 b.setMessage(Component.literal("§ePress a key"));
             }).bounds(x + 286, y + 3, 90, 18).build());
+            addRenderableWidget(Button.builder(Component.literal("Theme: " + THEMES[theme]), b -> {
+                theme = (theme + 1) % 4;
+                saveLook();
+                rebuildWidgets();
+            }).bounds(x, y + 246, 124, 18).build());
+            addRenderableWidget(Button.builder(Component.literal("Entry card: " + SPOTS[cardSpot]), b -> {
+                cardSpot = (cardSpot + 1) % 3;
+                saveLook();
+                rebuildWidgets();
+            }).bounds(x + 128, y + 246, 124, 18).build());
+            addRenderableWidget(Button.builder(Component.literal("Check /bal"), b -> {
+                onClose();
+                balWait = System.currentTimeMillis() + 5000;
+                Minecraft.getInstance().getConnection().sendCommand("bal");
+            }).bounds(x + 256, y + 246, 124, 18).build());
             int i = 0;
             for (String[] game : GAMES) {
                 if (!tab.equals("All") && !tab.equals(game[2])) continue;
                 String colour = game[2].equals("Elim") ? "§c" : game[2].equals("Race") ? "§a" : game[2].equals("Brain") ? "§b" : "§6";
                 Button button = addRenderableWidget(Button.builder(Component.literal(colour + "◆ §f" + game[0]), b -> {
-                    onClose();
-                    Minecraft.getInstance().getConnection().sendCommand(game[1]);
-                }).bounds(x + 8 + i % 2 * 116, y + 56 + i / 2 * 22, 112, 20).build());
+                    if (game[2].equals("Other")) {
+                        onClose();
+                        Minecraft.getInstance().getConnection().sendCommand(game[1]);
+                    } else Minecraft.getInstance().gui.setScreen(new Setup(game));
+                }).bounds(x + 8 + i % 2 * 116, y + 56 + i / 2 * 17, 112, 16).build());
                 shown.put(button, game);
                 i++;
             }
@@ -113,12 +135,12 @@ public class Events implements ClientModInitializer {
         @Override
         public void extractRenderState(GuiGraphicsExtractor g, int mouseX, int mouseY, float delta) {
             var mc = Minecraft.getInstance();
-            int x = width / 2 - 190, y = height / 2 - 120;
+            int x = width / 2 - 190, y = height / 2 - 132;
             long now = System.currentTimeMillis();
             int glow = java.awt.Color.HSBtoRGB((now % 4000) / 4000f, 0.6f, 1f);
-            g.fill(x - 2, y - 2, x + 382, y + 242, glow);
-            g.fill(x, y, x + 380, y + 240, 0xF5141019);
-            g.fill(x, y, x + 380, y + 24, 0xFF3A1F4D);
+            g.fill(x - 3, y - 3, x + 383, y + 243, COLOURS[theme][0]);
+            g.fill(x, y, x + 380, y + 240, COLOURS[theme][1]);
+            g.fill(x, y, x + 380, y + 24, COLOURS[theme][2]);
             g.text(mc.font, "★ DONUT EVENTS ★", x + 110, y + 8, glow);
             g.fill(x + 244, y + 56, x + 372, y + 230, 0xFF231B2E);
             super.extractRenderState(g, mouseX, mouseY, delta);
@@ -140,6 +162,11 @@ public class Events implements ClientModInitializer {
             if (cmd.equals("warden") || cmd.equals("creeper")) {
                 face(g, cx, y + 40, cmd.equals("warden"), now);
                 body(g, me, cx - 4 + (t > 1400 ? (t - 1400) / 12 : 0), y + 95 - (t > 1400 ? (t - 1400) / 10 : 0), true);
+            } else if (cmd.equals("bumper")) {
+                int px = x + 20 + Math.abs(t - 1000) / 14;
+                body(g, me, px - 4, cy - 15, false);
+                car(g, px, cy, 0);
+                car(g, x + 100 - Math.abs(t - 1000) / 28, cy, 4);
             } else if (cmd.equals("lava")) {
                 g.fill(x, y + 90, x + 120, y + 120, 0xFFE8621A);
                 g.fill(cx - 14, cy + 10, cx + 14, cy + 16, 0xFF777777);
@@ -177,6 +204,11 @@ public class Events implements ClientModInitializer {
 
     @Override
     public void onInitializeClient() {
+        try {
+            String look = java.nio.file.Files.readString(themeFile());
+            theme = Math.floorMod(look.charAt(0) - '0', 4);
+            cardSpot = Math.floorMod(look.charAt(1) - '0', 3);
+        } catch (IOException | IndexOutOfBoundsException ignored) {}
         try { menuKey = Integer.parseInt(java.nio.file.Files.readString(keyFile()).trim()); }
         catch (IOException | NumberFormatException ignored) {} // first run: keep M
         ClientTickEvents.END_CLIENT_TICK.register(client -> {
@@ -189,6 +221,7 @@ public class Events implements ClientModInitializer {
             if (sender != null) handle(sender.name(), signed != null ? signed.signedContent() : msg.getString());
         });
         ClientReceiveMessageEvents.GAME.register((msg, overlay) -> {
+            readBalance(msg.getString());
             Matcher m = CHAT.matcher(msg.getString());
             var net = Minecraft.getInstance().getConnection();
             if (!overlay && m.find() && net != null && net.getPlayerInfo(m.group(1)) != null)
@@ -212,6 +245,11 @@ public class Events implements ClientModInitializer {
                 .then(literal("twitch")
                     .then(literal("off").executes(c -> { disconnect(); return say("Twitch chat off."); }))
                     .then(argument("channel", StringArgumentType.word()).executes(c -> connect(StringArgumentType.getString(c, "channel")))))
+                .then(literal("elytra").executes(c -> party(Mode.ELYTRA, "ELYTRA RACE")))
+                .then(literal("tnt").executes(c -> party(Mode.TNT, "TNT TAG")))
+                .then(literal("anvil").executes(c -> party(Mode.ANVIL, "ANVIL DROP")))
+                .then(literal("spleef").executes(c -> party(Mode.SPLEEF, "SPLEEF")))
+                .then(literal("bumper").executes(c -> party(Mode.BUMPER, "BUMPER CARS")))
                 .then(literal("warden").executes(c -> party(Mode.WARDEN, "WARDEN ESCAPE")))
                 .then(literal("creeper").executes(c -> party(Mode.CREEPER, "CREEPER PANIC")))
                 .then(literal("lava").executes(c -> party(Mode.LAVA, "LAVA FLOOR")))
@@ -280,7 +318,92 @@ public class Events implements ClientModInitializer {
         return copy("Free giveaway " + name + "! Type 'join' in chat to enter.");
     }
 
-    boolean knockout() { return mode == Mode.WARDEN || mode == Mode.CREEPER || mode == Mode.LAVA; }
+    boolean knockout() { return mode == Mode.WARDEN || mode == Mode.CREEPER || mode == Mode.LAVA || mode == Mode.BUMPER
+        || mode == Mode.TNT || mode == Mode.ANVIL || mode == Mode.SPLEEF; }
+    // theme: border, inside, sky top, sky bottom, floor light, floor dark
+    static final String[] THEMES = {"Royal", "Summer", "Christmas", "Easter"};
+    static final String[] DECOR = {"★", "☀", "❄", "✿"};
+    static final int[][] COLOURS = {
+        {0xFF9B4DFF, 0xF0142A6B, 0xFF0B1240, 0xFF3A1C78, 0xFFDCE6FF, 0xFF7C8FE0},
+        {0xFFFFB02E, 0xF00F6E8C, 0xFF38BDF8, 0xFFFFD98A, 0xFFFFF0C2, 0xFFF2C46D},
+        {0xFFE8394A, 0xF0123D2A, 0xFF07152E, 0xFF23486B, 0xFFFFFFFF, 0xFFB7D7EE},
+        {0xFFFF9ECF, 0xF03F6B4A, 0xFFA8D8FF, 0xFFFFD6EC, 0xFFC9F29B, 0xFF8FD16A}};
+    static final String[] SPOTS = {"Right", "Left", "Top"};
+    int theme, cardSpot;
+    String prize = "";
+    long startBal = -1, nowBal = -1, balWait;
+    static final Pattern BALANCE = Pattern.compile("(?i)(?:balance|you have)\\D{0,12}?([\\d,]+(?:\\.\\d+)?)\\s?([kmb]?)\\b");
+
+    static java.nio.file.Path themeFile() { return FabricLoader.getInstance().getConfigDir().resolve("donutevents.theme"); }
+    void saveLook() {
+        try { java.nio.file.Files.writeString(themeFile(), theme + "" + cardSpot); } catch (IOException ignored) {}
+    }
+
+    void readBalance(String text) {
+        Matcher m = BALANCE.matcher(text);
+        if (System.currentTimeMillis() > balWait || !m.find()) return;
+        long v = money(m.group(1).replace(",", "") + m.group(2));
+        if (v < 0) return;
+        if (startBal < 0) startBal = v;
+        nowBal = v;
+        balWait = 0;
+    }
+
+    // Small see-through entry card
+    void card(GuiGraphicsExtractor g, long now) {
+        var mc = Minecraft.getInstance();
+        int w = 140, x = cardSpot == 1 ? 6 : cardSpot == 2 ? g.guiWidth() / 2 - w / 2 : g.guiWidth() - w - 6;
+        int y = cardSpot == 2 ? 24 : 60;
+        var names = new ArrayList<>(racers.keySet());
+        int shown = Math.min(5, names.size()), h = 50 + shown * 11;
+        int[] c = COLOURS[theme];
+        g.fill(x - 1, y - 1, x + w + 1, y + h + 1, c[0] & 0xA0FFFFFF);
+        g.fill(x, y, x + w, y + h, c[1] & 0x70FFFFFF);
+        g.text(mc.font, DECOR[theme] + " " + mc.font.plainSubstrByWidth(title, w - 24), x + 4, y + 4, 0xFFFFFFFF);
+        g.text(mc.font, "!join name  " + Math.max(0, (end - now + 999) / 1000) + "s", x + 4, y + 15, 0xFFFFE27A);
+        g.text(mc.font, names.size() + " joined", x + 4, y + 26, 0xFF8CFF9E);
+        g.text(mc.font, mc.font.plainSubstrByWidth("Prize: " + (prize.isEmpty() ? "?" : prize), w - 8), x + 4, y + 37, 0xFFFFD23F);
+        for (int i = 0; i < shown; i++) // newest first
+            g.text(mc.font, head(names.get(names.size() - 1 - i)), x + 4, y + 50 + i * 11, 0xFFFFFFFF);
+    }
+
+    class Setup extends Screen {
+        final String[] game;
+        EditBox secs, reward;
+        Setup(String[] game) { super(Component.literal(game[0])); this.game = game; }
+
+        @Override
+        protected void init() {
+            int x = width / 2 - 100, y = height / 2 - 50;
+            secs = addRenderableWidget(new EditBox(Minecraft.getInstance().font, x, y, 200, 18, Component.literal("seconds")));
+            secs.setValue("60");
+            reward = addRenderableWidget(new EditBox(Minecraft.getInstance().font, x, y + 36, 200, 18, Component.literal("prize")));
+            reward.setValue(prize);
+            addRenderableWidget(Button.builder(Component.literal("§a§lSTART"), b -> {
+                int time;
+                try { time = Math.max(10, Math.min(600, Integer.parseInt(secs.getValue().trim()))); }
+                catch (NumberFormatException e) { time = 60; }
+                prize = reward.getValue().trim();
+                onClose();
+                Minecraft.getInstance().getConnection().sendCommand(game[1]);
+                end = System.currentTimeMillis() + time * 1000L;
+            }).bounds(x, y + 64, 200, 20).build());
+        }
+
+        @Override
+        public void extractRenderState(GuiGraphicsExtractor g, int mouseX, int mouseY, float delta) {
+            var font = Minecraft.getInstance().font;
+            int x = width / 2 - 112, y = height / 2 - 84;
+            g.fill(x - 2, y - 2, x + 226, y + 126, COLOURS[theme][0]);
+            g.fill(x, y, x + 224, y + 124, COLOURS[theme][1]);
+            g.text(font, DECOR[theme] + " " + game[0], x + 12, y + 6, 0xFFFFFFFF);
+            g.text(font, "Time (seconds)", x + 12, y + 22, 0xFFFFE27A);
+            g.text(font, "Prize (e.g. 5m or Elytra)", x + 12, y + 58, 0xFFFFE27A);
+            super.extractRenderState(g, mouseX, mouseY, delta);
+        }
+    }
+
+    String target = ""; // who gets hit next
     final Map<String, Long> flying = new HashMap<>(); // knocked out name -> when
 
     // One round of the luck games, run after joining closes
@@ -289,21 +412,27 @@ public class Events implements ClientModInitializer {
         if (names.isEmpty()) finish("Nobody joined.");
         else if (knockout()) {
             if (names.size() == 1) { finish(names.get(0) + " WINS!"); return; }
-            String out = names.get(rng.nextInt(names.size()));
+            for (int k = Math.max(1, names.size() / 10); k > 0 && names.size() > 1; k--) {
+            String out = names.contains(target) ? target : names.get(rng.nextInt(names.size()));
             racers.remove(out);
+            names.remove(out);
+            target = names.get(rng.nextInt(names.size()));
             flying.put(out, System.currentTimeMillis());
-            say(out + (mode == Mode.WARDEN ? " was too loud and got sonic boomed!"
+            feed.add(out + " was knocked out");
+            say(out + (mode == Mode.TNT ? " went boom!" : mode == Mode.ANVIL ? " got squashed!"
+                : mode == Mode.SPLEEF ? " fell through the floor!" : mode == Mode.BUMPER ? " got bumped off!" : mode == Mode.WARDEN ? " was too loud and got sonic boomed!"
                 : mode == Mode.CREEPER ? " got blown up!" : " fell in the lava!"));
+            }
         }
         else if (mode == Mode.SWEEPER) {
             if (names.size() == 1) { finish(names.get(0) + " WINS!"); return; }
             var hit = new ArrayList<String>();
             for (String n : names) if (rng.nextInt(4) == 0) hit.add(n);
             if (hit.size() == names.size()) return; // everyone jumped late: replay the sweep
-            for (String n : hit) { racers.remove(n); say(n + " got swept!"); }
-        } else if (mode == Mode.TUMBLE) {
+            for (String n : hit) { racers.remove(n); feed.add(n + " got swept"); say(n + " got swept!"); }
+        } else if (mode == Mode.TUMBLE || mode == Mode.ELYTRA) {
             for (String n : names) {
-                if (racers.get(n) > 0 && rng.nextInt(20) == 0) { racers.put(n, 0); say(n + " got knocked off!"); }
+                if (mode == Mode.TUMBLE && racers.get(n) > 0 && rng.nextInt(20) == 0) { racers.put(n, 0); say(n + " got knocked off!"); }
                 else racers.merge(n, 3 + rng.nextInt(8), Integer::sum);
                 if (racers.get(n) >= 100) { finish(n + " WINS!"); return; }
             }
@@ -314,7 +443,7 @@ public class Events implements ClientModInitializer {
     }
 
     void start(Mode m, String t, int secs) {
-        mode = m; title = t; bridge = false; result = ""; leader = ""; bid = 0; racers.clear(); entered.clear(); flying.clear();
+        mode = m; title = t; bridge = false; result = ""; leader = ""; bid = 0; racers.clear(); entered.clear(); flying.clear(); feed.clear(); target = "";
         end = System.currentTimeMillis() + secs * 1000L;
     }
 
@@ -322,7 +451,7 @@ public class Events implements ClientModInitializer {
         var me = Minecraft.getInstance().player;
         if (me == null || who.equals(me.getName().getString()) || System.currentTimeMillis() >= end) return;
         String s = text.trim().toLowerCase();
-        if ((mode == Mode.RACE || mode == Mode.BRIDGE || mode == Mode.LAST || mode == Mode.SWEEPER || mode == Mode.TUMBLE || mode == Mode.HILL || knockout()) && s.equals("join")) enter(who);
+        if ((mode == Mode.RACE || mode == Mode.BRIDGE || mode == Mode.LAST || mode == Mode.SWEEPER || mode == Mode.TUMBLE || mode == Mode.HILL || mode == Mode.ELYTRA || knockout()) && s.equals("join")) enter(who);
         if ((mode == Mode.GUESS || mode == Mode.SCRAMBLE) && s.equals(answer)) finish(who + " WINS!");
         if (mode == Mode.AUCTION && s.startsWith("bid ")) {
             long v = money(s.substring(4));
@@ -381,12 +510,146 @@ public class Events implements ClientModInitializer {
         g.fill(cx - 2 - r / 12, cy + 12, cx + 2 + r / 12, cy + 16, 0xFF39D6E0);
     }
 
+    final List<String> feed = new ArrayList<>();
+
+    // 3D-style arena: a disc of radius 1 seen by a tilted camera
+    double camK, camS, camH;
+    int camX;
+
+    int sx(double x, double z) { return camX + (int) (x * camS / (2.2 - z)); }
+    int sy(double z) { return (int) (camH + camK / (2.2 - z)); }
+
+    static int shade(int c, double f) {
+        int r = (int) Math.min(255, (c >> 16 & 255) * f), gr = (int) Math.min(255, (c >> 8 & 255) * f), b = (int) Math.min(255, (c & 255) * f);
+        return 0xFF000000 | r << 16 | gr << 8 | b;
+    }
+
+    void stage(GuiGraphicsExtractor g, long now) {
+        var mc = Minecraft.getInstance();
+        int w = g.guiWidth(), h = g.guiHeight();
+        camX = w / 2; camK = 1.075 * h; camH = 0.32 * h - camK / 3.2; camS = 2.2 * 0.46 * w;
+        g.fillGradient(0, 0, w, h, COLOURS[theme][2], COLOURS[theme][3]);
+        for (int i = 0; i < 24; i++) // falling theme decorations
+            g.text(mc.font, DECOR[theme], i * 131 % w, (int) ((now / 30 + i * 53) % h), 0xC0FFFFFF);
+        for (int i = 0; i < 70; i++)
+            if ((now / 400 + i) % 6 != 0) g.fill(i * 97 % w, i * 37 % (h / 3), i * 97 % w + 1, i * 37 % (h / 3) + 1, 0xFFFFFFFF);
+        for (int i = -2; i <= 2; i++) { // stalls behind the arena
+            double z = -1.0 + Math.abs(i) * 0.22;
+            int px = sx(i * 0.55, z), py = sy(z) - 4;
+            g.fill(px - 18, py - 16, px + 18, py, 0xFF7A4A2A);
+            g.fill(px - 18, py - 16, px - 15, py, 0xFF4A2A18);
+            for (int k = 0; k < 9; k++) g.fill(px - 18 + k * 4, py - 24, px - 14 + k * 4, py - 16, k % 2 == 0 ? 0xFFE8394A : 0xFFFFFFFF);
+        }
+        double tile = 0.125;
+        for (int y = sy(-1); y < sy(1); y += 2) {
+            double z = 2.2 - camK / (y + 1 - camH), half = Math.sqrt(Math.max(0, 1 - z * z));
+            g.fill(sx(-half, z), y + 12, sx(half, z), y + 14, 0xFF2A1840); // platform thickness
+            for (int ix = (int) Math.floor(-half / tile); ix * tile < half; ix++) {
+                boolean light = (ix + (int) Math.floor(z / tile) & 1) == 0;
+                int colour = mode == Mode.LAVA ? (light ? 0xFFFF9A3C : 0xFFD94E12)
+                    : mode == Mode.WARDEN ? (light ? 0xFF1C6070 : 0xFF0B2A33) : COLOURS[theme][light ? 4 : 5];
+                g.fill(sx(Math.max(-half, ix * tile), z), y, sx(Math.min(half, (ix + 1) * tile), z), y + 2,
+                    shade(colour, 0.72 + 0.18 * (z + 1))); // darker further away
+            }
+        }
+        for (int i = 0; i < 220; i++) { // rainbow rim
+            double a = i * Math.PI / 110, z = Math.sin(a);
+            int px = sx(Math.cos(a), z), py = sy(z), t = z > 0 ? 3 : 2;
+            g.fill(px - t, py - t, px + t, py + t, java.awt.Color.HSBtoRGB(i / 220f + (now % 3000) / 3000f, 0.7f, 1f));
+        }
+        double bar = (now - lastStep) % 1500 / 1500.0 * Math.PI * 2;
+        if (mode == Mode.SWEEPER)
+            for (double r = -0.92; r <= 0.92; r += 0.015) {
+                double z = Math.sin(bar) * r;
+                int px = sx(Math.cos(bar) * r, z), py = sy(z), t = (int) (7 / (2.2 - z)) + 1;
+                g.fill(px - t, py - 3 * t, px + t, py - t, 0xFFFF4D9A);
+                g.fill(px - t, py - 3 * t, px + t, py - 2 * t, 0xFFFFA8D0);
+            }
+        if (mode == Mode.WARDEN || mode == Mode.CREEPER) face(g, camX, sy(0) - 22, mode == Mode.WARDEN, now);
+        var names = new ArrayList<>(racers.keySet());
+        List<double[]> spots = new ArrayList<>(); // x, z, jump, player number
+        for (int i = 0; i < names.size(); i++) {
+            double a = i * Math.PI * 2 / names.size() + 0.4, spread = 0.65;
+            if (mode == Mode.BUMPER) {
+                a += now / 1400.0 * (i % 2 == 0 ? 1 : -1);
+                spread = 0.5 + 0.3 * Math.sin(now / 500.0 + i * 2);
+            }
+            if (names.size() > 16) { // fill the whole floor
+                a = i * 2.39996 + (mode == Mode.BUMPER ? now / 3000.0 : 0);
+                spread = 0.9 * Math.sqrt((i + 0.5) / names.size());
+            }
+            double jump = mode == Mode.SWEEPER && Math.abs(Math.sin(bar - a)) < 0.4 ? 12 : 0;
+            spots.add(new double[] {Math.cos(a) * spread, Math.sin(a) * spread, jump, i});
+        }
+        spots.sort(Comparator.comparingDouble(v -> v[1])); // far ones first
+        for (double[] v : spots) {
+            int n = (int) v[3], jump = (int) v[2], px = sx(v[0], v[1]), py = sy(v[1]);
+            float size = (float) (camK / (2.2 - v[1]) * 0.0128 * Math.max(0.45, Math.min(1, Math.sqrt(16.0 / names.size()))));
+            g.pose().pushMatrix();
+            g.pose().translate((float) px, (float) py);
+            g.pose().scale(size, size);
+            g.fill(-12, -1, 12, 4, 0x60000000);
+            if (mode == Mode.BUMPER) car(g, 0, 0, n);
+            body(g, names.get(n), -4, -19 - jump, true);
+            if (mode == Mode.BUMPER) carFront(g, n);
+            if (names.get(n).equals(target)) {
+                int fall = (int) ((now - lastStep) % 1500);
+                if (mode == Mode.TNT) { // held overhead, flashing
+                    g.fill(-6, -31, 6, -21, now / 150 % 2 == 0 ? 0xFFE8394A : 0xFFFFFFFF);
+                    g.fill(-6, -28, 6, -24, 0xFFDDDDDD);
+                } else if (mode == Mode.ANVIL) {
+                    int ay = -80 + fall / 25;
+                    g.fill(-8, ay, 8, ay + 4, 0xFF555555);
+                    g.fill(-3, ay + 4, 3, ay + 8, 0xFF444444);
+                    g.fill(-6, ay + 8, 6, ay + 11, 0xFF555555);
+                } else if (mode == Mode.SPLEEF) { // cracking floor
+                    int crack = 3 + fall / 150;
+                    g.fill(-crack, 0, crack, 4, 0xFF140A20);
+                }
+            }
+            g.pose().popMatrix();
+            if (names.size() > 20) continue; // too crowded for name tags
+            String name = names.get(n);
+            int ty = py - (int) ((21 + jump) * size) - 11, half = mc.font.width(name) / 2;
+            g.fill(px - half - 3, ty - 2, px + half + 3, ty + 10, 0x90000000);
+            g.text(mc.font, name, px - half, ty, 0xFFFFFFFF);
+        }
+        for (var fly : flying.entrySet()) { // tumbling off the edge
+            int t = (int) (now - fly.getValue());
+            if (t < 1200) body(g, fly.getKey(), camX + w / 4 + t / 6, sy(0) + t * t / 8000 - t / 8, true);
+        }
+        String head = "★ " + title + " ★";
+        g.text(mc.font, head, camX - mc.font.width(head) / 2, 12, 0xFFFFE27A);
+        g.text(mc.font, "STILL IN: " + names.size(), w - 90, 12, 0xFF8CFF9E);
+        for (int i = 0; i < Math.min(8, names.size()); i++) g.text(mc.font, head(names.get(i)), w - 90, 24 + i * 11, 0xFFFFFFFF);
+        for (int i = Math.max(0, feed.size() - 4), row = 0; i < feed.size(); i++, row++)
+            g.text(mc.font, feed.get(i), 8, h - 90 + row * 11, 0xFFFF9A9A);
+    }
+
+    static final int[] CARS = {0xFFE8394A, 0xFFFF9A1F, 0xFF9B4DFF, 0xFF2FBF71, 0xFF2F8CFF, 0xFFFFD23F};
+
+    // Back of a bumper car: seat and top deck (the driver is drawn after this)
+    static void car(GuiGraphicsExtractor g, int px, int py, int i) {
+        int c = CARS[i % 6];
+        g.fill(px - 7, py - 15, px + 7, py - 10, shade(c, 0.65));
+        for (int k = 0; k < 6; k++) g.fill(px - 8 - k / 2, py - 10 + k, px + 8 + k / 2, py - 9 + k, shade(c, 1.2));
+    }
+
+    static void carFront(GuiGraphicsExtractor g, int i) {
+        int c = CARS[i % 6];
+        g.fill(-11, -4, 11, 1, c);
+        g.fill(-9, -3, 9, -2, 0x90FFFFFF);
+        g.fill(-12, 1, 12, 3, 0xFF222222);
+        g.fill(-9, -2, -6, 0, 0xFFFFF6B0);
+        g.fill(6, -2, 9, 0, 0xFFFFF6B0);
+    }
+
     // Clickable chat buttons: open chat (T) and click. You still type the amount yourself.
     void winnerButtons(String ign) {
         var p = Minecraft.getInstance().player;
         if (p == null) return;
         p.sendSystemMessage(Component.literal("§d[Events] §fWinner: ").append(head(ign))
-            .append(Component.literal("  §a§l[PAY]").withStyle(st -> st.withClickEvent(new ClickEvent.SuggestCommand("/pay " + ign + " "))))
+            .append(Component.literal("  §a§l[PAY]").withStyle(st -> st.withClickEvent(new ClickEvent.SuggestCommand("/pay " + ign + " " + (money(prize) > 0 ? prize : "")))))
             .append(Component.literal("  §b§l[ORDERS]").withStyle(st -> st.withClickEvent(new ClickEvent.RunCommand("/order " + ign)))));
     }
 
@@ -435,7 +698,7 @@ public class Events implements ClientModInitializer {
                     int hop = (int) (Math.abs(Math.sin(now / 200.0)) * 6);
                     g.text(mc.font, "♛", cx - 3, cy - 57 - hop, 0xFFFFE27A);
                     body(g, name, cx - 4, cy - 46 - hop, true);
-                } else body(g, name, x + 8 + n++ * 13, cy + 46, true);
+                } else if (n < 15) body(g, name, x + 8 + n++ * 13, cy + 46, true);
             }
             g.text(mc.font, leader + "  " + racers.getOrDefault(leader, 0) + "%", x + 6, y + 46, 0xFFFFFFFF);
         }
@@ -492,33 +755,6 @@ public class Events implements ClientModInitializer {
 
     final Map<String, Long> joinedAt = new HashMap<>();
 
-    // Entrants are spat out of a swirling black hole and then orbit it
-    void blackHole(GuiGraphicsExtractor g, int x, int y, long now) {
-        var mc = Minecraft.getInstance();
-        int cx = x + 110, cy = y + 108;
-        for (int i = 0; i < 90; i++) { // swirl arms
-            double r = 62 - (i * 0.7 + now / 40.0) % 50, a = i * 2.4 + now / 600.0 + 40 / r;
-            int px = cx + (int) (Math.cos(a) * r * 1.5), py = cy + (int) (Math.sin(a) * r * 0.8);
-            g.fill(px, py, px + 2, py + 2, i % 3 == 0 ? 0xFFFFB347 : i % 3 == 1 ? 0xFFFF4D9A : 0xFF9B6BFF);
-        }
-        for (int r = 17; r >= 13; r--) disc(g, cx, cy, r, r > 14 ? 0xFF7A3FD0 : 0xFF000000);
-        int i = 0, n = racers.size();
-        String newest = null;
-        for (String name : racers.keySet()) {
-            long age = now - joinedAt.getOrDefault(name, 0L);
-            double grow = Math.min(1, age / 900.0); // 0 = still inside the hole
-            double a = i++ * Math.PI * 2 / n + now / 3000.0 + (1 - grow) * 8;
-            int px = cx + (int) (Math.cos(a) * 82 * grow), py = cy + (int) (Math.sin(a) * 46 * grow);
-            g.text(mc.font, face(name), px - 4, py - 4, 0xFFFFFFFF);
-            if (n <= 6) g.text(mc.font, name, px - mc.font.width(name) / 2, py + 6, 0xFF8CFF9E);
-            if (age < 2500) newest = name;
-        }
-        if (newest != null) {
-            String msg = newest + " joined!";
-            g.text(mc.font, msg, cx - mc.font.width(msg) / 2, y + 160, 0xFF8CFF9E);
-        }
-    }
-
     static void disc(GuiGraphicsExtractor g, int cx, int cy, int r, int colour) {
         for (int dy = -r; dy <= r; dy++) {
             int half = (int) Math.sqrt(r * r - dy * dy);
@@ -527,7 +763,7 @@ public class Events implements ClientModInitializer {
     }
 
     void enter(String ign) {
-        if (racers.size() >= 16 || racers.putIfAbsent(ign, 0) != null) return;
+        if (racers.size() >= 100 || racers.putIfAbsent(ign, 0) != null) return;
         joinedAt.put(ign, System.currentTimeMillis());
         var p = Minecraft.getInstance().player;
         if (p != null) p.sendSystemMessage(Component.literal("§d[Events] §f").append(head(ign)).append(Component.literal(" §aentered!")));
@@ -540,7 +776,7 @@ public class Events implements ClientModInitializer {
             igns.put(user, m.group(1));
             boolean joinGame = mode != Mode.NONE && mode != Mode.GUESS && mode != Mode.SCRAMBLE && mode != Mode.AUCTION;
             boolean answerGame = mode == Mode.GUESS || mode == Mode.SCRAMBLE;
-            if ((joinGame || answerGame) && open && racers.size() < 16 && entered.add(user)) enter(m.group(1));
+            if ((joinGame || answerGame) && open && racers.size() < 100 && entered.add(user)) enter(m.group(1));
         } else if ((mode == Mode.GUESS || mode == Mode.SCRAMBLE) && igns.containsKey(user)) {
             handle(igns.get(user), text);
         }
@@ -554,10 +790,20 @@ public class Events implements ClientModInitializer {
             int flash = java.awt.Color.HSBtoRGB((now % 1500) / 1500f, 0.7f, 1f);
             String text = "★ " + winner + " WINS! ★";
             int half = Math.max(70, mc.font.width(text) / 2 + 14);
-            g.fill(mid - half - 3, top - 3, mid + half + 3, top + 49, flash);
-            g.fill(mid - half, top, mid + half, top + 46, 0xF0141019);
+            g.fill(mid - half - 3, top - 3, mid + half + 3, top + 61, COLOURS[theme][0]);
+            g.fill(mid - half, top, mid + half, top + 58, COLOURS[theme][1]);
+            String won = prize.isEmpty() ? DECOR[theme] : DECOR[theme] + " " + prize + " " + DECOR[theme];
+            g.text(mc.font, won, mid - mc.font.width(won) / 2, top + 44, 0xFFFFD23F);
             body(g, winner, mid - 4, top + 6, true);
             g.text(mc.font, text, mid - mc.font.width(text) / 2, top + 30, flash);
+        }
+        if (nowBal >= 0) {
+            long diff = nowBal - startBal;
+            String bal = "Balance " + fmt(nowBal) + "  " + (diff < 0 ? "§cLost " + fmt(-diff) : "§aGained " + fmt(diff));
+            int bw = mc.font.width(bal) / 2 + 6, mid = g.guiWidth() / 2;
+            g.fill(mid - bw - 1, 1, mid + bw + 1, 15, COLOURS[theme][0]);
+            g.fill(mid - bw, 2, mid + bw, 14, COLOURS[theme][1]);
+            g.text(mc.font, bal, mid - bw + 6, 4, 0xFFFFFFFF);
         }
         if (title.isEmpty()) return;
         boolean over = now >= end;
@@ -588,42 +834,47 @@ public class Events implements ClientModInitializer {
             else {
                 String out = names.get(rng.nextInt(names.size()));
                 racers.remove(out);
+                feed.add(out + " is out");
                 say(out + " is out!");
             }
         }
 
-        boolean luck = knockout() || mode == Mode.SWEEPER || mode == Mode.TUMBLE || mode == Mode.HILL;
-        if (luck && over && now - lastStep > (mode == Mode.SWEEPER || knockout() ? 1500 : mode == Mode.TUMBLE ? 350 : 700)) {
+        boolean luck = mode == Mode.ELYTRA || knockout() || mode == Mode.SWEEPER || mode == Mode.TUMBLE || mode == Mode.HILL;
+        if (luck && over && now - lastStep > (mode == Mode.SWEEPER || knockout() ? 1500 : mode == Mode.TUMBLE || mode == Mode.ELYTRA ? 350 : 700)) {
             lastStep = now;
             round();
         }
 
+        if (over && (knockout() || mode == Mode.SWEEPER || mode == Mode.LAST)) { stage(g, now); return; }
+
+        if (mode != Mode.NONE && mode != Mode.AUCTION && !over && mode != Mode.GUESS && mode != Mode.SCRAMBLE) { card(g, now); return; }
+
         int w = 220, x = g.guiWidth() - w - 8, y = 34, h = bridge ? 100 : 46 + racers.size() * 12;
         boolean listing = mode != Mode.NONE && mode != Mode.AUCTION
             && (!over || mode == Mode.GUESS || mode == Mode.SCRAMBLE);
-        if (listing) h = 174;
+        
         boolean scene = !listing && (mode == Mode.SWEEPER || mode == Mode.HILL || knockout());
         if (scene) h = 170;
-        int gap = racers.isEmpty() ? 18 : Math.min(18, 180 / racers.size()); // squeeze big lobbies
-        if (!listing && !scene && !bridge) h = 52 + racers.size() * gap;
+        int gap = racers.isEmpty() ? 18 : Math.min(18, 180 / Math.min(10, racers.size())); // squeeze big lobbies
+        if (!listing && !scene && !bridge) h = 52 + Math.min(10, racers.size()) * gap;
         int glow = java.awt.Color.HSBtoRGB((now % 4000) / 4000f, 0.6f, 1f);
-        g.fill(x - 2, y - 2, x + w + 2, y + h + 2, glow);
-        g.fill(x, y, x + w, y + h, 0xF0141019);
+        g.fill(x - 2, y - 2, x + w + 2, y + h + 2, COLOURS[theme][0]);
+        g.fill(x, y, x + w, y + h, COLOURS[theme][1]);
         g.text(mc.font, mc.font.plainSubstrByWidth(title, w - 12), x + 6, y + 6, 0xFFFF8AD8);
         String line = !result.isEmpty() ? result
             : mode == Mode.AUCTION ? (leader.isEmpty() ? "Start: " + fmt(startBid) : leader + "  " + fmt(bid))
-            : mode == Mode.RACE ? (over ? "GO!" : "Type 'join'  (" + racers.size() + "/16)")
-            : mode == Mode.BRIDGE ? (!over ? "Type 'join'  (" + racers.size() + "/16)"
+            : mode == Mode.RACE ? (over ? "GO!" : "Type 'join'  (" + racers.size() + "/100)")
+            : mode == Mode.BRIDGE ? (!over ? "Type 'join'  (" + racers.size() + "/100)"
                 : jumper < racers.size() ? "Jumping: " + new ArrayList<>(racers.keySet()).get(jumper) : "...")
-            : mode == Mode.LAST ? (over ? racers.size() + " left" : "Type 'join'  (" + racers.size() + "/16)")
+            : mode == Mode.LAST ? (over ? racers.size() + " left" : "Type 'join'  (" + racers.size() + "/100)")
             : mode == Mode.SWEEPER || mode == Mode.TUMBLE || mode == Mode.HILL
-                ? (!over ? "Type 'join'  (" + racers.size() + "/16)"
+                ? (!over ? "Type 'join'  (" + racers.size() + "/100)"
                 : mode == Mode.HILL ? "On the hill: " + leader : mode == Mode.TUMBLE ? "RUN!" : "Jump! " + racers.size() + " left")
-            : knockout() ? (over ? racers.size() + " left" : "Type 'join'  (" + racers.size() + "/16)")
+            : knockout() ? (over ? racers.size() + " left" : "Type 'join'  (" + racers.size() + "/100)")
             : "Answer in chat!";
         g.text(mc.font, line, x + 6, y + 20, 0xFFFFE27A);
         if (mode != Mode.NONE) g.text(mc.font, Math.max(0, (end - now + 999) / 1000) + "s", x + 6, y + 33, 0xFFFFFFFF);
-        if (listing) { blackHole(g, x, y, now); return; }
+        
         if (scene) { arena(g, x, y, now); return; }
         if (bridge) {
             for (int i = 0; i < safeLeft.length; i++) for (int side = 0; side < 2; side++) {
@@ -637,11 +888,13 @@ public class Events implements ClientModInitializer {
             return;
         }
         int row = y + 50;
-        for (var e : racers.entrySet()) {
+        for (var e : racers.entrySet().stream().sorted((p, q) -> q.getValue() - p.getValue()).limit(10).toList()) {
             g.text(mc.font, mc.font.plainSubstrByWidth(e.getKey(), 70), x + 6, row, 0xFFFFFFFF);
             int px = x + 80 + Math.min(100, e.getValue()) * 125 / 100;
             g.fill(x + 80, row + 3, px, row + 5, glow);
             int hop = mode != Mode.NONE && (now / 150 + row / gap) % 2 == 0 ? 2 : 0;
+            if (mode == Mode.ELYTRA) // wings
+                for (int k = 0; k < 6; k++) g.fill(px - 2 - k, row + k - hop, px + 2, row + k + 1 - hop, 0xFFB0A8D8);
             body(g, e.getKey(), px, row - 4 - hop, mode != Mode.NONE);
             if (mode == Mode.TUMBLE) { // swinging hammers
                 int hx = x + 140 + (int) (Math.sin(now / 250.0 + row) * 40);
@@ -652,7 +905,7 @@ public class Events implements ClientModInitializer {
     }
 
     static long money(String s) {
-        Matcher m = Pattern.compile("^(\\d{1,9}(?:\\.\\d{1,3})?)([kmb]?)$").matcher(s.trim().toLowerCase());
+        Matcher m = Pattern.compile("^(\\d{1,12}(?:\\.\\d{1,3})?)([kmb]?)$").matcher(s.trim().toLowerCase());
         if (!m.find()) return -1;
         long mult = switch (m.group(2)) { case "k" -> 1_000L; case "m" -> 1_000_000L; case "b" -> 1_000_000_000L; default -> 1L; };
         return Math.round(Double.parseDouble(m.group(1)) * mult);
@@ -668,7 +921,8 @@ public class Events implements ClientModInitializer {
         if (p != null) p.sendSystemMessage(Component.literal("§d[Events] §f" + s));
         return 1;
     }
-    static int copy(String s) {
+    int copy(String text) {
+        String s = prize.isEmpty() ? text : text + " Prize: " + prize;
         Minecraft.getInstance().keyboardHandler.setClipboard(s);
         return say("Announcement copied. Paste it in chat.");
     }
