@@ -126,7 +126,7 @@ public class Events implements ClientModInitializer {
                         onClose();
                         Minecraft.getInstance().getConnection().sendCommand(game[1]);
                     } else Minecraft.getInstance().gui.setScreen(new Setup(game));
-                }).bounds(x + 8 + i % 2 * 116, y + 56 + i / 2 * 17, 112, 16).build());
+                }).bounds(x + 8 + i % 2 * 104, y + 56 + i / 2 * 17, 100, 16).build());
                 shown.put(button, game);
                 i++;
             }
@@ -149,17 +149,60 @@ public class Events implements ClientModInitializer {
             }
             int shine = (int) (now / 6 % 500) - 60; // light sweeping across the title
             if (shine > 0 && shine < 350) g.fill(x + shine, y, x + shine + 30, y + 24, 0x30FFFFFF);
-            g.text(mc.font, "★ DONUT EVENTS ★", x + 110, y + 8, glow);
-            g.fill(x + 244, y + 56, x + 372, y + 230, 0xFF231B2E);
+            g.pose().pushMatrix();
+            g.pose().translate((float) (width / 2), (float) (y - 14));
+            float beat = 1.7f + 0.08f * (float) Math.sin(now / 250.0);
+            g.pose().scale(beat, beat);
+            g.text(mc.font, "★ DONUT EVENTS ★", -mc.font.width("★ DONUT EVENTS ★") / 2, -4, glow);
+            g.pose().popMatrix();
+            int rim = java.awt.Color.HSBtoRGB((now % 2000) / 2000f, 0.5f, 1f);
+            g.fill(x + 216, y + 54, x + 376, y + 230, rim);
+            g.fill(x + 218, y + 56, x + 374, y + 228, 0xFF140F1F);
             for (var b : shown.keySet()) // glow behind the hovered game
                 if (b.isHovered()) g.fill(b.getX() - 3, b.getY() - 3, b.getX() + b.getWidth() + 3, b.getY() + b.getHeight() + 3, glow);
             super.extractRenderState(g, mouseX, mouseY, delta);
             String[] game = null;
             for (var e : shown.entrySet()) if (e.getKey().isHovered()) game = e.getValue();
-            if (game == null) { g.text(mc.font, "Hover a game", x + 272, y + 138, 0xFF9A8FAA); return; }
-            g.text(mc.font, game[0], x + 250, y + 62, 0xFFFF8AD8);
-            preview(g, game, x + 248, y + 78, now);
-            g.text(mc.font, mc.font.plainSubstrByWidth(game[3], 122), x + 250, y + 216, 0xFFFFE27A);
+            if (game == null) { g.text(mc.font, "Hover a game to watch it", x + 232, y + 138, 0xFFCFC3E8); return; }
+            g.text(mc.font, DECOR[theme] + " " + game[0], x + 224, y + 62, 0xFFFF8AD8);
+            String cmd = game[1].split(" ")[1];
+            boolean arenaGame = game[2].equals("Elim") && !cmd.equals("bridge");
+            if (arenaGame) livePreview(g, Mode.valueOf(cmd.toUpperCase()), game[0], x + 220, y + 80, now);
+            else preview(g, game, x + 236, y + 78, now);
+            g.text(mc.font, mc.font.plainSubstrByWidth(game[3], 150), x + 224, y + 214, 0xFFFFE27A);
+        }
+
+        // Runs the real arena with demo players, shrunk into the preview box
+        void livePreview(GuiGraphicsExtractor g, Mode demo, String name, int x, int y, long now) {
+            var mc = Minecraft.getInstance();
+            var keep = new LinkedHashMap<>(racers);
+            var keepFlying = new HashMap<>(flying);
+            var keepFeed = new ArrayList<>(feed);
+            Mode oldMode = mode;
+            String oldTitle = Events.this.title, oldTarget = target;
+            long oldStep = lastStep;
+            int round = (int) (now / 1500 % 5);
+            String[] bots = {mc.player.getName().getString(), "Steve", "Alex", "Notch", "jeb_", "Dinnerbone"};
+            racers.clear(); flying.clear(); feed.clear();
+            mode = demo; Events.this.title = name.toUpperCase(); lastStep = now - now % 1500;
+            for (int i = 0; i < bots.length - round; i++) racers.put(bots[i], 0);
+            target = bots[0];
+            if (round > 0) flying.put(bots[bots.length - round], now - now % 1500);
+            int w = 152;
+            float scale = w / (float) g.guiWidth();
+            int h = (int) (g.guiHeight() * scale);
+            g.enableScissor(x, y, x + w, y + h);
+            g.pose().pushMatrix();
+            g.pose().translate((float) x, (float) y);
+            g.pose().scale(scale, scale);
+            stage(g, now);
+            g.pose().popMatrix();
+            g.disableScissor();
+            racers.clear(); racers.putAll(keep);
+            flying.clear(); flying.putAll(keepFlying);
+            feed.clear(); feed.addAll(keepFeed);
+            mode = oldMode; Events.this.title = oldTitle; target = oldTarget; lastStep = oldStep;
+            g.text(mc.font, "§a● LIVE DEMO", x + 4, y + h + 6, 0xFFFFFFFF);
         }
 
         // A 120x130 animated sketch of the game, starring you
