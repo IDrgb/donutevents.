@@ -171,8 +171,10 @@ public class Events implements ClientModInitializer {
             if (game == null) { g.text(mc.font, "Hover a game to watch it", x + 232, y + 138, 0xFFCFC3E8); return; }
             g.text(mc.font, DECOR[theme] + " " + game[0], x + 224, y + 62, 0xFFFF8AD8);
             String cmd = game[1].split(" ")[1];
-            boolean arenaGame = game[2].equals("Elim") && !cmd.equals("bridge");
-            if (arenaGame) livePreview(g, Mode.valueOf(cmd.toUpperCase()), game[0], x + 220, y + 80, now);
+            if (!game[2].equals("Other")) {
+                String modeName = cmd.equals("math") || cmd.equals("type") || cmd.equals("trivia") ? "SCRAMBLE" : cmd.toUpperCase();
+                livePreview(g, Mode.valueOf(modeName), game[0], x + 220, y + 80, now);
+            }
             else preview(g, game, x + 236, y + 78, now);
             g.text(mc.font, mc.font.plainSubstrByWidth(game[3], 150), x + 224, y + 214, 0xFFFFE27A);
         }
@@ -200,7 +202,8 @@ public class Events implements ClientModInitializer {
             g.pose().pushMatrix();
             g.pose().translate((float) x, (float) y);
             g.pose().scale(scale, scale);
-            stage(g, now);
+            if (knockout() || demo == Mode.SWEEPER || demo == Mode.LAST) stage(g, now);
+            else { hall(g, now); crowd(g, now); }
             g.pose().popMatrix();
             g.disableScissor();
             racers.clear(); racers.putAll(keep);
@@ -588,6 +591,19 @@ public class Events implements ClientModInitializer {
         part(g, skin, x + 4, y + 9 + step, 20, 52, 2, 6);     // left leg
     }
 
+    // The same skin seen from behind, like players facing the front of a room
+    static void backBody(GuiGraphicsExtractor g, String ign, int x, int y) {
+        var skin = Minecraft.getInstance().playerSkinRenderCache()
+            .getOrDefault(ResolvableProfile.createUnresolved(ign)).playerSkin().body().texturePath();
+        part(g, skin, x + 2, y, 24, 8, 4, 4);
+        part(g, skin, x + 2, y, 56, 8, 4, 4);
+        part(g, skin, x + 2, y + 4, 32, 20, 4, 6);
+        part(g, skin, x, y + 4, 52, 20, 2, 6);
+        part(g, skin, x + 6, y + 4, 44, 52, 2, 6);
+        part(g, skin, x + 2, y + 10, 12, 20, 2, 6);
+        part(g, skin, x + 4, y + 10, 28, 52, 2, 6);
+    }
+
     static void part(GuiGraphicsExtractor g, Identifier skin, int x, int y, int u, int v, int w, int h) {
         g.blit(RenderPipelines.GUI_TEXTURED, skin, x, y, u, v, w, h, w * 2, h * 2, 64, 64);
     }
@@ -624,18 +640,7 @@ public class Events implements ClientModInitializer {
         var mc = Minecraft.getInstance();
         int w = g.guiWidth(), h = g.guiHeight();
         camX = w / 2; camK = 1.075 * h; camH = 0.32 * h - camK / 3.2; camS = 2.2 * 0.46 * w;
-        g.fillGradient(0, 0, w, h, COLOURS[theme][2], COLOURS[theme][3]);
-        for (int i = 0; i < 24; i++) // falling theme decorations
-            g.text(mc.font, DECOR[theme], i * 131 % w, (int) ((now / 30 + i * 53) % h), 0xC0FFFFFF);
-        for (int i = 0; i < 70; i++)
-            if ((now / 400 + i) % 6 != 0) g.fill(i * 97 % w, i * 37 % (h / 3), i * 97 % w + 1, i * 37 % (h / 3) + 1, 0xFFFFFFFF);
-        for (int i = -2; i <= 2; i++) { // stalls behind the arena
-            double z = -1.0 + Math.abs(i) * 0.22;
-            int px = sx(i * 0.55, z), py = sy(z) - 4;
-            g.fill(px - 18, py - 16, px + 18, py, 0xFF7A4A2A);
-            g.fill(px - 18, py - 16, px - 15, py, 0xFF4A2A18);
-            for (int k = 0; k < 9; k++) g.fill(px - 18 + k * 4, py - 24, px - 14 + k * 4, py - 16, k % 2 == 0 ? 0xFFE8394A : 0xFFFFFFFF);
-        }
+        hall(g, now);
         double tile = 0.125;
         for (int y = sy(-1); y < sy(1); y += 2) {
             double z = 2.2 - camK / (y + 1 - camH), half = Math.sqrt(Math.max(0, 1 - z * z));
@@ -724,12 +729,92 @@ public class Events implements ClientModInitializer {
             int t = (int) (now - fly.getValue());
             if (t < 1200) body(g, fly.getKey(), camX + w / 4 + t / 6, sy(0) + t * t / 8000 - t / 8, true);
         }
-        String head = "★ " + title + " ★";
-        g.text(mc.font, head, camX - mc.font.width(head) / 2, 12, 0xFFFFE27A);
         g.text(mc.font, "STILL IN: " + names.size(), w - 90, 12, 0xFF8CFF9E);
         for (int i = 0; i < Math.min(8, names.size()); i++) g.text(mc.font, head(names.get(i)), w - 90, 24 + i * 11, 0xFFFFFFFF);
         for (int i = Math.max(0, feed.size() - 4), row = 0; i < feed.size(); i++, row++)
             g.text(mc.font, feed.get(i), 8, h - 90 + row * 11, 0xFFFF9A9A);
+    }
+
+    static void bigText(GuiGraphicsExtractor g, String text, int cx, int y, float size, int colour) {
+        var f = Minecraft.getInstance().font;
+        g.pose().pushMatrix();
+        g.pose().translate((float) cx, (float) y);
+        g.pose().scale(size, size);
+        g.text(f, text, -f.width(text) / 2, 0, colour);
+        g.pose().popMatrix();
+    }
+
+    // First-person view down a grand hall
+    void hall(GuiGraphicsExtractor g, long now) {
+        int w = g.guiWidth(), h = g.guiHeight(), cx = w / 2, floor = (int) (h * 0.56);
+        for (int x = 0; x < w; x += 16)
+            for (int y = 0; y < floor; y += 16) block(g, "dark_oak_planks", x, y, 16, 16, 0, 16, 0xFFB08070);
+        g.fill(0, 0, w, h / 12, 0xFF5AB4FF); // sky through the roof
+        for (int x = 0; x < w; x += w / 7) g.fill(x, 0, x + 8, h / 12 + 4, 0xFF3A2416);
+        String[] glass = {"red", "yellow", "lime", "light_blue", "purple", "orange"};
+        for (int x : new int[] {cx - w / 5, cx + w / 5 - 14}) { // golden pillars
+            for (int y = h / 9; y < floor; y += 14) block(g, "gold_block", x, y, 14, 14, 0, 16, -1);
+        }
+        int backL = w / 4, backTop = h / 9;
+        int[] panes = {0xFFD62828, 0xFFFFC300, 0xFF2DC653, 0xFF00B4D8, 0xFF9D4EDD, 0xFFFF7B00};
+        for (int d = 0; d < backL; d += 3) { // d = distance in from the screen edge
+            double t = d / (double) backL, depth = t / (1.6 - 0.6 * t);
+            int top0 = (int) (backTop * t), bottom = (int) (h - (h - floor) * t), tall = bottom - top0;
+            int slot = (int) (depth * 11);
+            for (int side = 0; side < 2; side++) {
+                int x = side == 0 ? d : w - d - 3;
+                g.fill(x, top0, x + 3, bottom, shade(0xFF8E1B1B, 1.1 - 0.5 * t));
+                g.fill(x, top0, x + 3, top0 + tall / 14, 0xFFFFC83D);
+                g.fill(x, bottom - tall / 9, x + 3, bottom, shade(0xFF5A3418, 1.1 - 0.5 * t));
+                if (slot % 3 != 0) // tall mosaic windows
+                    for (int j = 0; j < 9; j++)
+                        g.fill(x, top0 + tall / 6 + j * tall / 15, x + 3, top0 + tall / 6 + (j + 1) * tall / 15 - 1,
+                            shade(panes[((int) (depth * 60) + j * 5) % 6], 1.05 - 0.35 * t));
+            }
+        }
+        int bw = w / 5, top = h / 6;
+        g.fill(cx - bw / 2 - 4, top - 4, cx + bw / 2 + 4, top + 46, 0xFFFFC83D);
+        g.fill(cx - bw / 2, top, cx + bw / 2, top + 42, 0xFF101010);
+        bigText(g, "THE GAME HALL", cx, top + 5, 0.9f, 0xFFFFE27A);
+        bigText(g, racers.size() + " PLAYERS", cx, top + 22, 1.2f, 0xFFFFFFFF);
+        for (int y = floor; y < h; y += 2) { // checkered floor and red carpet in perspective
+            double z = h * 0.9 / (y - floor + 8);
+            int tile = Math.max(2, (int) ((y - floor + 8) * 0.55));
+            for (int i = -w / tile / 2 - 1; i <= w / tile / 2; i++)
+                g.fill(cx + i * tile, y, cx + (i + 1) * tile, y + 2, (i + (int) (z * 4) & 1) == 0 ? 0xFFECECEC : 0xFF2A2A2A);
+            int carpet = 10 + (y - floor) / 2;
+            g.fill(cx - carpet - 2, y, cx + carpet + 2, y + 2, 0xFFFFC83D);
+            g.fill(cx - carpet, y, cx + carpet, y + 2, (int) (z * 8) % 2 == 0 ? 0xFFC1121F : 0xFFB00F1B);
+        }
+        bigText(g, title, cx, h / 6 + 50, 2.2f, 0xFFFFE23D);
+        long left = (end - now + 999) / 1000;
+        if (left > 0) bigText(g, String.valueOf(left), cx, h / 6 + 72, 3f, 0xFFFFFFFF);
+    }
+
+    // Entrants standing in rows either side of the carpet, nearest drawn last
+    void crowd(GuiGraphicsExtractor g, long now) {
+        var mc = Minecraft.getInstance();
+        int w = g.guiWidth(), h = g.guiHeight(), i = 0;
+        var names = new ArrayList<>(racers.keySet());
+        int count = Math.min(40, names.size());
+        for (int n = count - 1; n >= 0; n--) { // rows go from far to near
+            int row = (n / 8), col = n % 8;
+            double near = 1 - row / 5.0; // row 0 is closest to the camera
+            float size = (float) (h / 270.0 * (0.9 + 2.4 * near * near));
+            int side = col % 2 == 0 ? -1 : 1;
+            int px = w / 2 + side * (int) ((14 + col / 2 * 17) * size), py = (int) (h * 0.6 + h * 0.34 * near * near);
+            g.pose().pushMatrix();
+            g.pose().translate((float) px, (float) py);
+            g.pose().scale(size, size);
+            g.fill(-7, -1, 7, 2, 0x70000000);
+            backBody(g, names.get(n), -4, -16 - (int) ((now / 400 + n) % 2));
+            g.pose().popMatrix();
+            if (count <= 24) {
+                int ty = py - (int) (17 * size) - 10, half = mc.font.width(names.get(n)) / 2;
+                g.fill(px - half - 2, ty - 1, px + half + 2, ty + 9, 0x80000000);
+                g.text(mc.font, names.get(n), px - half, ty, 0xFFFFFFFF);
+            }
+        }
     }
 
     static final int[] CARS = {0xFFE8394A, 0xFFFF9A1F, 0xFF9B4DFF, 0xFF2FBF71, 0xFF2F8CFF, 0xFFFFD23F};
@@ -955,7 +1040,10 @@ public class Events implements ClientModInitializer {
 
         if (mode != Mode.NONE && mode != Mode.AUCTION && !over && mode != Mode.GUESS && mode != Mode.SCRAMBLE) { card(g, now); return; }
 
-        int w = 220, x = g.guiWidth() - w - 8, y = 34, h = bridge ? 100 : 46 + racers.size() * 12;
+        boolean inHall = mode != Mode.NONE && mode != Mode.AUCTION && (over || mode == Mode.GUESS || mode == Mode.SCRAMBLE);
+        if (inHall) { hall(g, now); crowd(g, now); }
+
+        int w = 220, x = g.guiWidth() - w - 8, y = inHall ? 8 : 34, h = bridge ? 100 : 46 + racers.size() * 12;
         boolean listing = mode != Mode.NONE && mode != Mode.AUCTION
             && (!over || mode == Mode.GUESS || mode == Mode.SCRAMBLE);
         
