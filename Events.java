@@ -106,17 +106,22 @@ public class Events implements ClientModInitializer {
                 theme = (theme + 1) % 4;
                 saveLook();
                 rebuildWidgets();
-            }).bounds(x, y + 246, 124, 18).build());
-            addRenderableWidget(Button.builder(Component.literal("Entry card: " + SPOTS[cardSpot]), b -> {
+            }).bounds(x, y + 246, 92, 18).build());
+            addRenderableWidget(Button.builder(Component.literal("Colour: " + ACCENTS[colour]), b -> {
+                colour = (colour + 1) % 8;
+                saveLook();
+                rebuildWidgets();
+            }).bounds(x + 96, y + 246, 92, 18).build());
+            addRenderableWidget(Button.builder(Component.literal("Card: " + SPOTS[cardSpot]), b -> {
                 cardSpot = (cardSpot + 1) % 3;
                 saveLook();
                 rebuildWidgets();
-            }).bounds(x + 128, y + 246, 124, 18).build());
+            }).bounds(x + 192, y + 246, 92, 18).build());
             addRenderableWidget(Button.builder(Component.literal("Check /bal"), b -> {
                 onClose();
                 balWait = System.currentTimeMillis() + 5000;
                 Minecraft.getInstance().getConnection().sendCommand("bal");
-            }).bounds(x + 256, y + 246, 124, 18).build());
+            }).bounds(x + 288, y + 246, 92, 18).build());
             int i = 0;
             for (String[] game : GAMES) {
                 if (!tab.equals("All") && !tab.equals(game[2])) continue;
@@ -138,8 +143,8 @@ public class Events implements ClientModInitializer {
             int x = width / 2 - 190, y = height / 2 - 132;
             long now = System.currentTimeMillis();
             int glow = java.awt.Color.HSBtoRGB((now % 4000) / 4000f, 0.6f, 1f);
-            g.fill(x - 3, y - 3, x + 383, y + 243, COLOURS[theme][0]);
-            g.fill(x, y, x + 380, y + 240, COLOURS[theme][1]);
+            g.fill(x - 3, y - 3, x + 383, y + 243, edge());
+            g.fill(x, y, x + 380, y + 240, inside());
             g.fill(x, y, x + 380, y + 24, COLOURS[theme][2]);
             for (int bx = 0; bx < 380; bx += 16) // stone brick trim
                 block(g, "deepslate_bricks", x + bx, y + 232, Math.min(16, 380 - bx), 8, 0, 8, -1);
@@ -261,6 +266,7 @@ public class Events implements ClientModInitializer {
             String look = java.nio.file.Files.readString(themeFile());
             theme = Math.floorMod(look.charAt(0) - '0', 4);
             cardSpot = Math.floorMod(look.charAt(1) - '0', 3);
+            colour = Math.floorMod(look.charAt(2) - '0', 8);
         } catch (IOException | IndexOutOfBoundsException ignored) {}
         try { menuKey = Integer.parseInt(java.nio.file.Files.readString(keyFile()).trim()); }
         catch (IOException | NumberFormatException ignored) {} // first run: keep M
@@ -394,12 +400,18 @@ public class Events implements ClientModInitializer {
     static final String[] SPOTS = {"Right", "Left", "Top"};
     int theme, cardSpot;
     String prize = "";
+    long began;
+    int colour;
+    static final String[] ACCENTS = {"Theme", "Purple", "Blue", "Red", "Green", "Orange", "Pink", "Cyan"};
+    static final int[] ACCENT = {0, 0xFFA855F7, 0xFF3B82F6, 0xFFEF4444, 0xFF22C55E, 0xFFF97316, 0xFFEC4899, 0xFF06B6D4};
+    int edge() { return colour == 0 ? COLOURS[theme][0] : ACCENT[colour]; }
+    int inside() { return colour == 0 ? COLOURS[theme][1] : shade(ACCENT[colour], 0.35) & 0xF0FFFFFF; }
     long startBal = -1, nowBal = -1, balWait;
     static final Pattern BALANCE = Pattern.compile("(?i)(?:balance|you have)\\D{0,12}?([\\d,]+(?:\\.\\d+)?)\\s?([kmb]?)\\b");
 
     static java.nio.file.Path themeFile() { return FabricLoader.getInstance().getConfigDir().resolve("donutevents.theme"); }
     void saveLook() {
-        try { java.nio.file.Files.writeString(themeFile(), theme + "" + cardSpot); } catch (IOException ignored) {}
+        try { java.nio.file.Files.writeString(themeFile(), theme + "" + cardSpot + colour); } catch (IOException ignored) {}
     }
 
     void readBalance(String text) {
@@ -412,22 +424,43 @@ public class Events implements ClientModInitializer {
         balWait = 0;
     }
 
-    // Small see-through entry card
+    // Giveaway box with a timer bar, and name pills stacked underneath
     void card(GuiGraphicsExtractor g, long now) {
         var mc = Minecraft.getInstance();
-        int w = 140, x = cardSpot == 1 ? 6 : cardSpot == 2 ? g.guiWidth() / 2 - w / 2 : g.guiWidth() - w - 6;
-        int y = cardSpot == 2 ? 24 : 60;
+        var f = mc.font;
+        int w = 156, x = cardSpot == 1 ? 6 : cardSpot == 2 ? g.guiWidth() / 2 - w / 2 : g.guiWidth() - w - 6;
+        int y = cardSpot == 2 ? 20 : 34, c = edge();
+        g.fill(x, y - 2, x + w, y + 82, c);
+        g.fill(x - 2, y, x + w + 2, y + 80, c);
+        g.fillGradient(x, y, x + w, y + 80, shade(c, 0.6) & 0xE8FFFFFF, shade(c, 0.22) & 0xE8FFFFFF);
+        String head = (prize.isEmpty() ? "FREE" : prize.toUpperCase()) + " GIVEAWAY";
+        g.text(f, "§l" + head, x + w / 2 - f.width("§l" + head) / 2, y + 5, 0xFFFFD23F);
+        long left = Math.max(0, end - now), secs = (left + 999) / 1000;
+        g.text(f, "● ENTRIES OPEN", x + 6, y + 19, 0xFFFFFFFF);
+        String time = secs / 60 + ":" + (secs % 60 < 10 ? "0" : "") + secs % 60;
+        g.text(f, "§l" + time, x + w - 6 - f.width("§l" + time), y + 19, 0xFFFFFFFF);
+        int bar = (int) ((w - 12) * Math.min(1, left / (double) Math.max(1, end - began)));
+        g.fill(x + 6, y + 30, x + w - 6, y + 36, 0x80000000);
+        g.fill(x + 6, y + 30, x + 6 + bar, y + 36, 0xFF39E66A);
+        g.fill(x + 6, y + 30, x + 6 + bar, y + 32, 0x60FFFFFF);
+        g.fill(x + 6, y + 41, x + w - 6, y + 57, 0x90000000);
+        String how = "Type !join (ign)";
+        g.text(f, how, x + w / 2 - f.width(how) / 2, y + 45, 0xFFFFFFFF);
+        g.text(f, f.plainSubstrByWidth(title, 86), x + 6, y + 65, 0xFFD8CCF0);
+        String count = "§l" + racers.size() + "§r joined";
+        g.text(f, count, x + w - 6 - f.width(count), y + 65, 0xFF8CFF9E);
         var names = new ArrayList<>(racers.keySet());
-        int shown = Math.min(5, names.size()), h = 50 + shown * 11;
-        int[] c = COLOURS[theme];
-        g.fill(x - 1, y - 1, x + w + 1, y + h + 1, c[0] & 0xA0FFFFFF);
-        g.fill(x, y, x + w, y + h, c[1] & 0x70FFFFFF);
-        g.text(mc.font, DECOR[theme] + " " + mc.font.plainSubstrByWidth(title, w - 24), x + 4, y + 4, 0xFFFFFFFF);
-        g.text(mc.font, "!join name  " + Math.max(0, (end - now + 999) / 1000) + "s", x + 4, y + 15, 0xFFFFE27A);
-        g.text(mc.font, names.size() + " joined", x + 4, y + 26, 0xFF8CFF9E);
-        g.text(mc.font, mc.font.plainSubstrByWidth("Prize: " + (prize.isEmpty() ? "?" : prize), w - 8), x + 4, y + 37, 0xFFFFD23F);
-        for (int i = 0; i < shown; i++) // newest first
-            g.text(mc.font, head(names.get(names.size() - 1 - i)), x + 4, y + 50 + i * 11, 0xFFFFFFFF);
+        for (int i = 0; i < Math.min(4, names.size()); i++) { // newest first, sliding in
+            int n = names.size() - 1 - i, py = y + 86 + i * 17;
+            long age = now - joinedAt.getOrDefault(names.get(n), 0L);
+            int px = x + 6 + (int) Math.max(0, 40 - age / 6);
+            int pill = shade(ACCENT[1 + n % 7], 0.85);
+            g.fill(px + 1, py, px + w - 13, py + 14, pill);
+            g.fill(px, py + 1, px + w - 12, py + 13, pill);
+            g.text(f, head(names.get(n)), px + 5, py + 3, 0xFFFFFFFF);
+            String num = "#" + (n + 1);
+            g.text(f, num, px + w - 17 - f.width(num), py + 3, 0xFFFFFFFF);
+        }
     }
 
     class Setup extends Screen {
@@ -457,8 +490,8 @@ public class Events implements ClientModInitializer {
         public void extractRenderState(GuiGraphicsExtractor g, int mouseX, int mouseY, float delta) {
             var font = Minecraft.getInstance().font;
             int x = width / 2 - 112, y = height / 2 - 84;
-            g.fill(x - 2, y - 2, x + 226, y + 126, COLOURS[theme][0]);
-            g.fill(x, y, x + 224, y + 124, COLOURS[theme][1]);
+            g.fill(x - 2, y - 2, x + 226, y + 126, edge());
+            g.fill(x, y, x + 224, y + 124, inside());
             g.text(font, DECOR[theme] + " " + game[0], x + 12, y + 6, 0xFFFFFFFF);
             g.text(font, "Time (seconds)", x + 12, y + 22, 0xFFFFE27A);
             g.text(font, "Prize (e.g. 5m or Elytra)", x + 12, y + 58, 0xFFFFE27A);
@@ -506,7 +539,7 @@ public class Events implements ClientModInitializer {
     }
 
     void start(Mode m, String t, int secs) {
-        mode = m; title = t; bridge = false; result = ""; leader = ""; bid = 0; racers.clear(); entered.clear(); flying.clear(); feed.clear(); target = "";
+        mode = m; title = t; began = System.currentTimeMillis(); bridge = false; result = ""; leader = ""; bid = 0; racers.clear(); entered.clear(); flying.clear(); feed.clear(); target = "";
         end = System.currentTimeMillis() + secs * 1000L;
     }
 
@@ -782,7 +815,7 @@ public class Events implements ClientModInitializer {
     final Map<String, String> igns = new HashMap<>(); // Twitch user -> in-game name
     final Set<String> entered = new HashSet<>();
     static final Pattern IRC = Pattern.compile(":(\\w+)!\\S+ PRIVMSG #\\w+ :(.*)$");
-    static final Pattern JOIN = Pattern.compile("(?i)^!join\\s+(\\.?\\w{3,16})\\b.*");
+    static final Pattern JOIN = Pattern.compile("(?i)^!(?:join|giveaway)\\s+(\\.?\\w{3,16})\\b.*");
 
     void disconnect() {
         Socket old = twitch;
@@ -863,8 +896,8 @@ public class Events implements ClientModInitializer {
             int flash = java.awt.Color.HSBtoRGB((now % 1500) / 1500f, 0.7f, 1f);
             String text = "★ " + winner + " WINS! ★";
             int half = Math.max(70, mc.font.width(text) / 2 + 14);
-            g.fill(mid - half - 3, top - 3, mid + half + 3, top + 61, COLOURS[theme][0]);
-            g.fill(mid - half, top, mid + half, top + 58, COLOURS[theme][1]);
+            g.fill(mid - half - 3, top - 3, mid + half + 3, top + 61, edge());
+            g.fill(mid - half, top, mid + half, top + 58, inside());
             String won = prize.isEmpty() ? DECOR[theme] : DECOR[theme] + " " + prize + " " + DECOR[theme];
             g.text(mc.font, won, mid - mc.font.width(won) / 2, top + 44, 0xFFFFD23F);
             body(g, winner, mid - 4, top + 6, true);
@@ -874,8 +907,8 @@ public class Events implements ClientModInitializer {
             long diff = nowBal - startBal;
             String bal = "Balance " + fmt(nowBal) + "  " + (diff < 0 ? "§cLost " + fmt(-diff) : "§aGained " + fmt(diff));
             int bw = mc.font.width(bal) / 2 + 6, mid = g.guiWidth() / 2;
-            g.fill(mid - bw - 1, 1, mid + bw + 1, 15, COLOURS[theme][0]);
-            g.fill(mid - bw, 2, mid + bw, 14, COLOURS[theme][1]);
+            g.fill(mid - bw - 1, 1, mid + bw + 1, 15, edge());
+            g.fill(mid - bw, 2, mid + bw, 14, inside());
             g.text(mc.font, bal, mid - bw + 6, 4, 0xFFFFFFFF);
         }
         if (title.isEmpty()) return;
@@ -931,8 +964,8 @@ public class Events implements ClientModInitializer {
         int gap = racers.isEmpty() ? 18 : Math.min(18, 180 / Math.min(10, racers.size())); // squeeze big lobbies
         if (!listing && !scene && !bridge) h = 52 + Math.min(10, racers.size()) * gap;
         int glow = java.awt.Color.HSBtoRGB((now % 4000) / 4000f, 0.6f, 1f);
-        g.fill(x - 2, y - 2, x + w + 2, y + h + 2, COLOURS[theme][0]);
-        g.fill(x, y, x + w, y + h, COLOURS[theme][1]);
+        g.fill(x - 2, y - 2, x + w + 2, y + h + 2, edge());
+        g.fill(x, y, x + w, y + h, inside());
         g.text(mc.font, mc.font.plainSubstrByWidth(title, w - 12), x + 6, y + 6, 0xFFFF8AD8);
         String line = !result.isEmpty() ? result
             : mode == Mode.AUCTION ? (leader.isEmpty() ? "Start: " + fmt(startBid) : leader + "  " + fmt(bid))
