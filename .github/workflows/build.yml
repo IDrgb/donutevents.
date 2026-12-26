@@ -9,6 +9,7 @@ jobs:
         with:
           distribution: temurin
           java-version: 25
+      - run: cp Events.java donutevents-26.2/src/main/java/dn/Events.java
       - run: sh gradlew build
         working-directory: donutevents-26.2
       - uses: actions/upload-artifact@v4
