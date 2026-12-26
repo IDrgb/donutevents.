@@ -141,8 +141,18 @@ public class Events implements ClientModInitializer {
             g.fill(x - 3, y - 3, x + 383, y + 243, COLOURS[theme][0]);
             g.fill(x, y, x + 380, y + 240, COLOURS[theme][1]);
             g.fill(x, y, x + 380, y + 24, COLOURS[theme][2]);
+            for (int bx = 0; bx < 380; bx += 16) // stone brick trim
+                block(g, "deepslate_bricks", x + bx, y + 232, Math.min(16, 380 - bx), 8, 0, 8, -1);
+            for (int i = 0; i < 40; i++) { // drifting sparkles
+                int px = x + 6 + i * 89 % 368, py = y + 228 - (int) ((now / 40 + i * 47) % 200);
+                g.text(mc.font, DECOR[theme], px, py, 0x50FFFFFF);
+            }
+            int shine = (int) (now / 6 % 500) - 60; // light sweeping across the title
+            if (shine > 0 && shine < 350) g.fill(x + shine, y, x + shine + 30, y + 24, 0x30FFFFFF);
             g.text(mc.font, "★ DONUT EVENTS ★", x + 110, y + 8, glow);
             g.fill(x + 244, y + 56, x + 372, y + 230, 0xFF231B2E);
+            for (var b : shown.keySet()) // glow behind the hovered game
+                if (b.isHovered()) g.fill(b.getX() - 3, b.getY() - 3, b.getX() + b.getWidth() + 3, b.getY() + b.getHeight() + 3, glow);
             super.extractRenderState(g, mouseX, mouseY, delta);
             String[] game = null;
             for (var e : shown.entrySet()) if (e.getKey().isHovered()) game = e.getValue();
@@ -328,6 +338,16 @@ public class Events implements ClientModInitializer {
         {0xFFFFB02E, 0xF00F6E8C, 0xFF38BDF8, 0xFFFFD98A, 0xFFFFF0C2, 0xFFF2C46D},
         {0xFFE8394A, 0xF0123D2A, 0xFF07152E, 0xFF23486B, 0xFFFFFFFF, 0xFFB7D7EE},
         {0xFFFF9ECF, 0xF03F6B4A, 0xFFA8D8FF, 0xFFFFD6EC, 0xFFC9F29B, 0xFF8FD16A}};
+    // Real block textures for each theme: light tile, dark tile
+    static final String[][] BLOCKS = {{"light_blue_concrete", "blue_concrete"}, {"sand", "cut_sandstone"},
+        {"snow", "packed_ice"}, {"pink_wool", "moss_block"}};
+
+    // Draws part of a vanilla block texture (v is the row to start at), tinted
+    static void block(GuiGraphicsExtractor g, String name, int x, int y, int w, int h, int v, int rows, int tint) {
+        g.blit(RenderPipelines.GUI_TEXTURED, Identifier.withDefaultNamespace("textures/block/" + name + ".png"),
+            x, y, 0, v, w, h, 16, rows, 16, 16, tint);
+    }
+
     static final String[] SPOTS = {"Right", "Left", "Top"};
     int theme, cardSpot;
     String prize = "";
@@ -545,11 +565,22 @@ public class Events implements ClientModInitializer {
             double z = 2.2 - camK / (y + 1 - camH), half = Math.sqrt(Math.max(0, 1 - z * z));
             g.fill(sx(-half, z), y + 12, sx(half, z), y + 14, 0xFF2A1840); // platform thickness
             for (int ix = (int) Math.floor(-half / tile); ix * tile < half; ix++) {
-                boolean light = (ix + (int) Math.floor(z / tile) & 1) == 0;
-                int colour = mode == Mode.LAVA ? (light ? 0xFFFF9A3C : 0xFFD94E12)
-                    : mode == Mode.WARDEN ? (light ? 0xFF1C6070 : 0xFF0B2A33) : COLOURS[theme][light ? 4 : 5];
-                g.fill(sx(Math.max(-half, ix * tile), z), y, sx(Math.min(half, (ix + 1) * tile), z), y + 2,
-                    shade(colour, 0.72 + 0.18 * (z + 1))); // darker further away
+                int dark = ix + (int) Math.floor(z / tile) & 1;
+                String tex = mode == Mode.LAVA ? (dark == 0 ? "netherrack" : "blackstone")
+                    : mode == Mode.WARDEN ? (dark == 0 ? "deepslate_tiles" : "deepslate") : BLOCKS[theme][dark];
+                int left = sx(Math.max(-half, ix * tile), z), right = sx(Math.min(half, (ix + 1) * tile), z);
+                double mid = (ix + 0.5) * tile;
+                double light = 0.55 + 0.25 * (z + 1) + 0.25 * Math.max(0, 1 - 2 * (mid * mid + z * z)); // spotlight
+                int v = (int) Math.floorMod((long) Math.floor(z / tile * 16), 16L);
+                block(g, tex, left, y, right - left, 2, v, 1, shade(0xFFFFFF, Math.min(1, light)));
+            }
+        }
+        for (int i = -1; i <= 1; i += 2) { // sweeping light beams
+            int top = camX + i * w / 3;
+            double aim = Math.sin(now / 900.0 + i) * 0.5;
+            for (int k = 0; k < sy(0); k += 3) {
+                int px = top + (sx(aim, 0) - top) * k / Math.max(1, sy(0)), half = 2 + k / 9;
+                g.fill(px - half, k, px + half, k + 3, 0x14FFFFFF);
             }
         }
         for (int i = 0; i < 220; i++) { // rainbow rim
@@ -595,13 +626,12 @@ public class Events implements ClientModInitializer {
             if (names.get(n).equals(target)) {
                 int fall = (int) ((now - lastStep) % 1500);
                 if (mode == Mode.TNT) { // held overhead, flashing
-                    g.fill(-6, -31, 6, -21, now / 150 % 2 == 0 ? 0xFFE8394A : 0xFFFFFFFF);
-                    g.fill(-6, -28, 6, -24, 0xFFDDDDDD);
+                    block(g, "tnt_side", -7, -34, 14, 14, 0, 16, now / 150 % 2 == 0 ? 0xFFFFFFFF : 0xFFFFB0B0);
                 } else if (mode == Mode.ANVIL) {
                     int ay = -80 + fall / 25;
-                    g.fill(-8, ay, 8, ay + 4, 0xFF555555);
-                    g.fill(-3, ay + 4, 3, ay + 8, 0xFF444444);
-                    g.fill(-6, ay + 8, 6, ay + 11, 0xFF555555);
+                    block(g, "anvil", -9, ay, 18, 5, 0, 5, -1);
+                    block(g, "anvil", -4, ay + 5, 8, 4, 5, 5, -1);
+                    block(g, "anvil", -7, ay + 9, 14, 4, 11, 5, -1);
                 } else if (mode == Mode.SPLEEF) { // cracking floor
                     int crack = 3 + fall / 150;
                     g.fill(-crack, 0, crack, 4, 0xFF140A20);
