@@ -2,6 +2,9 @@ package dn;
 
 import com.mojang.brigadier.arguments.*;
 import net.fabricmc.api.ClientModInitializer;
+import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
+import net.minecraft.client.gui.components.Button;
+import net.minecraft.client.gui.screens.Screen;
 import net.fabricmc.fabric.api.client.command.v2.ClientCommandRegistrationCallback;
 import net.fabricmc.fabric.api.client.message.v1.ClientReceiveMessageEvents;
 import net.fabricmc.fabric.api.client.rendering.v1.hud.HudElementRegistry;
@@ -25,8 +28,31 @@ public class Events implements ClientModInitializer {
     // Matches "Name: msg", "Rank Name: msg" or "Name » msg". Edit if the server's format differs.
     static final Pattern CHAT = Pattern.compile("^(?:\\S+ )?(\\.?\\w{3,16})\\s*(?::|»)\\s*(.+)$");
 
+    boolean openMenu;
+
+    class Menu extends Screen {
+        Menu() { super(Component.literal("Donut Events")); }
+
+        @Override
+        protected void init() {
+            String[][] buttons = {{"Donut Race", "gw race 30"}, {"Guess 1-100", "gw guess"},
+                {"Unscramble", "gw scramble"}, {"Auction held item (10k, +1k)", "auc 120 10k 1k"}, {"Stop", "gw stop"}};
+            int y = height / 2 - 60;
+            for (String[] b : buttons) {
+                addRenderableWidget(Button.builder(Component.literal(b[0]), pressed -> {
+                    onClose();
+                    Minecraft.getInstance().getConnection().sendCommand(b[1]);
+                }).bounds(width / 2 - 100, y, 200, 20).build());
+                y += 24;
+            }
+        }
+    }
+
     @Override
     public void onInitializeClient() {
+        ClientTickEvents.END_CLIENT_TICK.register(client -> {
+            if (openMenu) { openMenu = false; client.gui.setScreen(new Menu()); }
+        });
         ClientReceiveMessageEvents.CHAT.register((msg, signed, sender, params, time) -> {
             if (sender != null) handle(sender.name(), signed != null ? signed.signedContent() : msg.getString());
         });
@@ -40,6 +66,7 @@ public class Events implements ClientModInitializer {
 
         ClientCommandRegistrationCallback.EVENT.register((d, access) -> {
             d.register(literal("gw")
+                .then(literal("menu").executes(c -> { openMenu = true; return 1; }))
                 .then(literal("race").then(argument("seconds", IntegerArgumentType.integer(10, 600)).executes(c -> {
                     start(Mode.RACE, "DONUT RACE", IntegerArgumentType.getInteger(c, "seconds"));
                     return copy("Free giveaway race! Type 'join' in chat to enter.");
@@ -112,7 +139,7 @@ public class Events implements ClientModInitializer {
             finish(leader.isEmpty() ? "No bids." : "SOLD to " + leader + " for " + fmt(bid));
         } else if ((mode == Mode.GUESS || mode == Mode.SCRAMBLE) && over) finish("Time's up! It was " + answer);
 
-        int w = 220, x = g.guiWidth() - w - 8, y = 8, h = 46 + racers.size() * 12;
+        int w = 220, x = g.guiWidth() - w - 8, y = 34, h = 46 + racers.size() * 12;
         int glow = java.awt.Color.HSBtoRGB((now % 4000) / 4000f, 0.6f, 1f);
         g.fill(x - 2, y - 2, x + w + 2, y + h + 2, glow);
         g.fill(x, y, x + w, y + h, 0xF0141019);
