@@ -4,12 +4,24 @@ import com.mojang.brigadier.arguments.*;
 import net.fabricmc.api.ClientModInitializer;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import net.minecraft.client.gui.components.Button;
+import net.minecraft.client.gui.screens.inventory.InventoryScreen;
+import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.world.entity.EntitySpawnReason;
+import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.client.gui.components.EditBox;
 import net.minecraft.client.gui.screens.Screen;
 import net.fabricmc.fabric.api.client.command.v2.ClientCommandRegistrationCallback;
 import net.fabricmc.fabric.api.client.message.v1.ClientReceiveMessageEvents;
 import net.fabricmc.fabric.api.client.rendering.v1.hud.HudElementRegistry;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.multiplayer.ClientLevel;
+import net.minecraft.client.player.RemotePlayer;
+import net.minecraft.world.entity.EquipmentSlot;
+import net.minecraft.world.entity.Pose;
+import net.minecraft.world.entity.player.PlayerSkin;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
+import com.mojang.authlib.GameProfile;
 import net.minecraft.client.input.KeyEvent;
 import net.fabricmc.loader.api.FabricLoader;
 import com.mojang.blaze3d.platform.InputConstants;
@@ -204,11 +216,13 @@ public class Events implements ClientModInitializer {
             g.pose().pushMatrix();
             g.pose().translate((float) x, (float) y);
             g.pose().scale(scale, scale);
+            previewing = true;
             if (knockout() || demo == Mode.SWEEPER || demo == Mode.LAST) stage(g, now);
             else if (racing()) { int k = 0; for (var e : racers.entrySet()) e.setValue((int) ((now / 30 + k++ * 23) % 100)); track(g, now); }
             else { hall(g, now); crowd(g, now); }
             g.pose().popMatrix();
             g.disableScissor();
+            previewing = false;
             racers.clear(); racers.putAll(keep);
             flying.clear(); flying.putAll(keepFlying);
             feed.clear(); feed.addAll(keepFeed);
@@ -277,6 +291,10 @@ public class Events implements ClientModInitializer {
         try { menuKey = Integer.parseInt(java.nio.file.Files.readString(keyFile()).trim()); }
         catch (IOException | NumberFormatException ignored) {} // first run: keep M
         ClientTickEvents.END_CLIENT_TICK.register(client -> {
+            for (LivingEntity mob : mobs.values()) {
+                mob.tickCount++;
+                mob.walkAnimation.update(0.8F, 0.4F, 1.0F);
+            }
             boolean down = InputConstants.isKeyDown(client.getWindow(), menuKey);
             if (down && !keyWasDown && client.player != null && client.gui.screen() == null) openMenu = true;
             keyWasDown = down;
@@ -311,6 +329,10 @@ public class Events implements ClientModInitializer {
                     .then(literal("off").executes(c -> { disconnect(); return say("Twitch chat off."); }))
                     .then(argument("channel", StringArgumentType.word()).executes(c -> connect(StringArgumentType.getString(c, "channel")))))
                 .then(literal("elytra").executes(c -> party(Mode.ELYTRA, "ELYTRA RACE")))
+                .then(literal("lowlag").executes(c -> {
+                    modelLimit = modelLimit == 0 ? 100 : 0;
+                    return say(modelLimit == 0 ? "Low lag on: flat characters." : "Low lag off: 3D players.");
+                }))
                 .then(literal("meteor").executes(c -> party(Mode.METEOR, "METEOR SHOWER")))
                 .then(literal("ice").executes(c -> party(Mode.ICE, "ICE BREAK")))
                 .then(literal("boat").executes(c -> party(Mode.BOAT, "BOAT RACE")))
@@ -695,7 +717,6 @@ public class Events implements ClientModInitializer {
                 g.fill(px - t, py - 3 * t, px + t, py - t, 0xFFFF4D9A);
                 g.fill(px - t, py - 3 * t, px + t, py - 2 * t, 0xFFFFA8D0);
             }
-        if (mode == Mode.WARDEN || mode == Mode.CREEPER) face(g, camX, sy(0) - 22, mode == Mode.WARDEN, now);
         var names = new ArrayList<>(racers.keySet());
         List<double[]> spots = new ArrayList<>(); // x, z, jump, player number
         for (int i = 0; i < names.size(); i++) {
@@ -720,7 +741,8 @@ public class Events implements ClientModInitializer {
             g.pose().scale(size, size);
             g.fill(-12, -1, 12, 4, 0x60000000);
             if (mode == Mode.BUMPER) car(g, 0, 0, n);
-            body(g, names.get(n), -4, -19 - jump, true);
+            boolean real = !previewing && level() && racers.size() <= modelLimit;
+            if (!real) body(g, names.get(n), -4, -19 - jump, true);
             if (mode == Mode.BUMPER) carFront(g, n);
             if (names.get(n).equals(target)) {
                 int fall = (int) ((now - lastStep) % 1500);
@@ -742,14 +764,23 @@ public class Events implements ClientModInitializer {
             }
             g.pose().popMatrix();
             if (names.size() > 20) continue; // too crowded for name tags
+            if (real) actor(g, names.get(n), px, py - (int) (jump * size), (int) (9 * size), camX, py - 40, false);
             String name = names.get(n);
             int ty = py - (int) ((21 + jump) * size) - 11, half = mc.font.width(name) / 2;
             g.fill(px - half - 3, ty - 2, px + half + 3, ty + 10, 0x90000000);
             g.text(mc.font, name, px - half, ty, 0xFFFFFFFF);
         }
+        if (mode == Mode.WARDEN || mode == Mode.CREEPER) {
+            int tx = camX + 60, ty = sy(0.4);
+            for (double[] v : spots)
+                if (names.get((int) v[3]).equals(target)) { tx = sx(v[0], v[1]); ty = sy(v[1]); }
+            hunter(g, now, tx, ty);
+        }
         for (var fly : flying.entrySet()) { // tumbling off the edge
             int t = (int) (now - fly.getValue());
-            if (t < 1200) body(g, fly.getKey(), camX + w / 4 + t / 6, sy(0) + t * t / 8000 - t / 8, true);
+            if (t >= 1200) continue;
+            int fx = camX + w / 4 + t / 6, fy = sy(0) + t * t / 8000 - t / 8;
+            if (!actor(g, fly.getKey(), fx, fy, h / 14, camX, 0, false)) body(g, fly.getKey(), fx, fy, true);
         }
         g.text(mc.font, "STILL IN: " + names.size(), w - 90, 12, 0xFF8CFF9E);
         for (int i = 0; i < Math.min(8, names.size()); i++) g.text(mc.font, head(names.get(i)), w - 90, 24 + i * 11, 0xFFFFFFFF);
@@ -818,19 +849,21 @@ public class Events implements ClientModInitializer {
         var mc = Minecraft.getInstance();
         int w = g.guiWidth(), h = g.guiHeight(), i = 0;
         var names = new ArrayList<>(racers.keySet());
-        int count = Math.min(40, names.size());
+        int count = Math.min(100, names.size()), perRow = count > 40 ? 14 : 8;
         for (int n = count - 1; n >= 0; n--) { // rows go from far to near
-            int row = (n / 8), col = n % 8;
-            double near = 1 - row / 5.0; // row 0 is closest to the camera
+            int row = n / perRow, col = n % perRow;
+            double near = Math.max(0.05, 1 - row / (count > 40 ? 8.0 : 5.0)); // row 0 is closest to the camera
             float size = (float) (h / 270.0 * (0.9 + 2.4 * near * near));
             int side = col % 2 == 0 ? -1 : 1;
-            int px = w / 2 + side * (int) ((14 + col / 2 * 17) * size), py = (int) (h * 0.6 + h * 0.34 * near * near);
+            int px = w / 2 + side * (int) ((14 + col / 2 * (count > 40 ? 13 : 17)) * size), py = (int) (h * 0.6 + h * 0.34 * near * near);
             g.pose().pushMatrix();
             g.pose().translate((float) px, (float) py);
             g.pose().scale(size, size);
             g.fill(-7, -1, 7, 2, 0x70000000);
-            backBody(g, names.get(n), -4, -16 - (int) ((now / 400 + n) % 2));
+            boolean real = !previewing && level() && racers.size() <= modelLimit;
+            if (!real) backBody(g, names.get(n), -4, -16 - (int) ((now / 400 + n) % 2));
             g.pose().popMatrix();
+            if (real) actor(g, names.get(n), px, py, (int) (9 * size), w / 2, h / 3, false);
             if (count <= 24) {
                 int ty = py - (int) (17 * size) - 10, half = mc.font.width(names.get(n)) / 2;
                 g.fill(px - half - 2, ty - 1, px + half + 2, ty + 9, 0x80000000);
@@ -865,16 +898,127 @@ public class Events implements ClientModInitializer {
             g.pose().translate((float) px, (float) py);
             g.pose().scale(size, size);
             g.fill(-9, -2, 9, 2, 0x60000000);
-            if (mode == Mode.ELYTRA) for (int k = 0; k < 8; k++) g.fill(-5 - k, -20 + k, 5 + k, -19 + k, 0xFFB0A8D8);
-            backBody(g, e.getKey(), -4, (mode == Mode.ELYTRA ? -22 : water ? -16 : -18) - bob);
+            if (mode == Mode.ELYTRA && previewing) for (int k = 0; k < 8; k++) g.fill(-5 - k, -20 + k, 5 + k, -19 + k, 0xFFB0A8D8);
+            boolean real = !previewing && level() && racers.size() <= modelLimit;
+            if (!real) backBody(g, e.getKey(), -4, (mode == Mode.ELYTRA ? -22 : water ? -16 : -18) - bob);
             if (water) { g.fill(-10, -5, 10, 0, 0xFF8A5A2B); g.fill(-10, -5, 10, -4, 0xFFB98145); }
-            if (mode == Mode.PIG) { g.fill(-8, -8, 8, -1, 0xFFF0A0A8); g.fill(-7, -1, -4, 2, 0xFFD8808C); g.fill(4, -1, 7, 2, 0xFFD8808C); }
+            if (mode == Mode.PIG && previewing) g.fill(-8, -8, 8, -1, 0xFFF0A0A8);
             g.pose().popMatrix();
+            if (mode == Mode.PIG) model(g, "pig", px, py, (int) (9 * size), px, far);
+            if (real) {
+                boolean air = mode == Mode.ELYTRA;
+                int up = air ? (int) ((24 + 6 * Math.sin(now / 300.0 + lane * 1.7)) * size) : mode == Mode.PIG ? (int) (7 * size) : 0;
+                actor(g, e.getKey(), px, py - up, (int) (9 * size), cx, far, air);
+            }
             String name = e.getKey();
             g.text(mc.font, name, px - mc.font.width(name) / 2, py - (int) (22 * size) - 10, 0xFFFFFFFF);
         }
         bigText(g, title, cx, far / 3, 2f, 0xFFFFE23D);
     }
+
+    // Client-only mobs, never added to the world: used to draw real 3D models
+    final Map<String, LivingEntity> mobs = new HashMap<>();
+    boolean previewing;
+
+    boolean model(GuiGraphicsExtractor g, String type, int px, int py, int size, int lookX, int lookY) {
+        var level = Minecraft.getInstance().level;
+        if (previewing || level == null) return false; // models can't be shrunk into the preview
+        LivingEntity mob = mobs.get(type);
+        if (mob == null || mob.level() != level) {
+            mob = (LivingEntity) BuiltInRegistries.ENTITY_TYPE.getValue(Identifier.withDefaultNamespace(type))
+                .create(level, EntitySpawnReason.LOAD);
+            if (mob == null) return false;
+            mobs.put(type, mob);
+        }
+        int mid = py - (int) (mob.getBbHeight() * size / 2), half = (int) (mob.getBbHeight() * size / 2) + 16;
+        InventoryScreen.extractEntityInInventoryFollowsMouse(g, px - half, mid - half, px + half, mid + half,
+            size, 0.0625F, lookX, lookY, mob);
+        return true;
+    }
+
+    // Warden aims a sonic beam, or the creeper runs at the next victim and explodes
+    void hunter(GuiGraphicsExtractor g, long now, int tx, int ty) {
+        int t = (int) ((now - lastStep) % 1500), h = g.guiHeight(), size = h / 12;
+        int homeX = camX, homeY = sy(0) + 8;
+        if (mode == Mode.WARDEN) {
+            if (!model(g, "warden", homeX, homeY, size, tx, ty - 30)) face(g, homeX, homeY - 30, true, now);
+            if (t > 1000) // sonic boom rings
+                for (int k = 1; k <= 8; k++) {
+                    double f = Math.min(1, (t - 1000) / 350.0) * k / 8;
+                    int rx = homeX + (int) ((tx - homeX) * f), ry = homeY - 40 + (int) ((ty - 14 - homeY + 40) * f), r = 3 + k;
+                    g.fill(rx - r, ry - r, rx + r, ry - r + 2, 0xFF39E6F0);
+                    g.fill(rx - r, ry + r - 2, rx + r, ry + r, 0xFF39E6F0);
+                    g.fill(rx - r, ry - r, rx - r + 2, ry + r, 0xFF1AA7B8);
+                    g.fill(rx + r - 2, ry - r, rx + r, ry + r, 0xFF1AA7B8);
+                }
+        } else {
+            double f = Math.min(1, t / 1200.0);
+            int px = homeX + (int) ((tx - 18 - homeX) * f), py = homeY + (int) ((ty - homeY) * f);
+            if (!model(g, "creeper", px, py, size, tx, ty - 14)) face(g, px, py - 24, false, now);
+            if (t > 1200) // about to blow
+                for (int k = 0; k < 24; k++) {
+                    double a = k * 0.26, d = (t - 1200) / 6.0 * (0.5 + k % 3 * 0.3);
+                    int ex = tx - 8 + (int) (Math.cos(a) * d), ey = ty - 12 + (int) (Math.sin(a) * d);
+                    g.fill(ex - 3, ey - 3, ex + 3, ey + 3, k % 2 == 0 ? 0xFFFFB02E : 0xFFFFFFFF);
+                }
+        }
+    }
+
+    // Loot chest that swings open for the winner
+    static void chest(GuiGraphicsExtractor g, int cx, int y, long since) {
+        int lift = (int) Math.max(0, Math.min(14, (since - 700) / 50));
+        if (lift > 4)
+            for (int k = -4; k <= 4; k++) g.fill(cx + k * 6 - 1, y - lift - 14 + Math.abs(k) * 2, cx + k * 6 + 1, y + 2, 0x60FFE27A);
+        for (int x = -24; x < 24; x += 16) {
+            block(g, "oak_planks", cx + x, y, 16, 20, 0, 16, 0xFFC08040);
+            block(g, "oak_planks", cx + x, y - 10 - lift, 16, 9, 0, 9, 0xFFD89850);
+        }
+        if (lift > 4) g.fill(cx - 22, y - 3, cx + 22, y + 3, 0xFFFFD23F);
+        g.fill(cx - 25, y - 1, cx + 25, y + 1, 0xFF3A2410);
+        g.fill(cx - 3, y - 3, cx + 3, y + 7, 0xFFC8C8C8);
+    }
+
+    // A client-only player that wears the skin of the given name
+    static class Actor extends RemotePlayer {
+        final String ign;
+        boolean gliding;
+        Actor(ClientLevel level, String ign) {
+            super(level, new GameProfile(UUID.nameUUIDFromBytes(ign.getBytes(StandardCharsets.UTF_8)), ign));
+            this.ign = ign;
+        }
+        @Override
+        public PlayerSkin getSkin() {
+            return Minecraft.getInstance().playerSkinRenderCache()
+                .getOrDefault(ResolvableProfile.createUnresolved(ign)).playerSkin();
+        }
+        @Override
+        public boolean isFallFlying() { return gliding; }
+        @Override
+        public int getFallFlyingTicks() { return gliding ? 20 : 0; }
+    }
+
+    int modelLimit = 100; // /gw lowlag sets this to 0
+    final Map<String, Actor> actors = new HashMap<>();
+
+    // Draws a real 3D player with feet at (px, py). False means use the flat drawing instead
+    boolean actor(GuiGraphicsExtractor g, String ign, int px, int py, int size, int lookX, int lookY, boolean gliding) {
+        var level = Minecraft.getInstance().level;
+        if (previewing || level == null || racers.size() > modelLimit) return false;
+        Actor a = actors.get(ign);
+        if (a == null || a.level() != level) {
+            a = new Actor(level, ign);
+            actors.put(ign, a);
+        }
+        a.gliding = gliding;
+        a.setPose(gliding ? Pose.FALL_FLYING : Pose.STANDING);
+        a.setItemSlot(EquipmentSlot.CHEST, gliding ? new ItemStack(Items.ELYTRA) : ItemStack.EMPTY);
+        int mid = py - size, half = size * 2 + 8;
+        InventoryScreen.extractEntityInInventoryFollowsMouse(g, px - half, mid - half, px + half, mid + half,
+            size, 0.0625F, lookX, lookY, a);
+        return true;
+    }
+
+    static boolean level() { return Minecraft.getInstance().level != null; }
 
     static final int[] CARS = {0xFFE8394A, 0xFFFF9A1F, 0xFF9B4DFF, 0xFF2FBF71, 0xFF2F8CFF, 0xFFFFD23F};
 
@@ -1044,7 +1188,8 @@ public class Events implements ClientModInitializer {
             g.fill(mid - half, top, mid + half, top + 58, inside());
             String won = prize.isEmpty() ? DECOR[theme] : DECOR[theme] + " " + prize + " " + DECOR[theme];
             g.text(mc.font, won, mid - mc.font.width(won) / 2, top + 44, 0xFFFFD23F);
-            body(g, winner, mid - 4, top + 6, true);
+            chest(g, mid, top + 92, now - (winnerUntil - 10_000));
+            if (!actor(g, winner, mid, top + 30, 11, mid, top, false)) body(g, winner, mid - 4, top + 6, true);
             g.text(mc.font, text, mid - mc.font.width(text) / 2, top + 30, flash);
         }
         if (nowBal >= 0) {
