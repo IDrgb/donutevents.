@@ -30,7 +30,7 @@ import java.util.regex.*;
 import static net.fabricmc.fabric.api.client.command.v2.ClientCommands.*;
 
 public class Events implements ClientModInitializer {
-    enum Mode { NONE, RACE, GUESS, SCRAMBLE, AUCTION, BRIDGE, LAST, SWEEPER, TUMBLE, HILL, WARDEN, CREEPER, LAVA, BUMPER, TNT, ANVIL, SPLEEF, ELYTRA }
+    enum Mode { NONE, RACE, GUESS, SCRAMBLE, AUCTION, BRIDGE, LAST, SWEEPER, TUMBLE, HILL, WARDEN, CREEPER, LAVA, BUMPER, TNT, ANVIL, SPLEEF, ELYTRA, METEOR, ICE, BOAT, PIG }
     Mode mode = Mode.NONE;
     final Random rng = new Random();
     final Map<String, Integer> racers = new LinkedHashMap<>();
@@ -49,6 +49,8 @@ public class Events implements ClientModInitializer {
     // label, command, tab, preview text
     static final String[][] GAMES = {
         {"Elytra Race", "gw elytra", "Race", "Fly to the finish"},
+        {"Meteor Shower", "gw meteor", "Elim", "Dodge the falling rocks"}, {"Ice Break", "gw ice", "Elim", "The ice cracks"},
+        {"Boat Race", "gw boat", "Race", "Paddle to the line"}, {"Pig Race", "gw pig", "Race", "Ride your pig home"},
         {"TNT Tag", "gw tnt", "Elim", "Don't hold the TNT"}, {"Anvil Drop", "gw anvil", "Elim", "Watch your head"},
         {"Spleef", "gw spleef", "Elim", "The floor gets dug out"},
         {"Bumper Cars", "gw bumper", "Elim", "Get bumped off and out"},
@@ -131,7 +133,7 @@ public class Events implements ClientModInitializer {
                         onClose();
                         Minecraft.getInstance().getConnection().sendCommand(game[1]);
                     } else Minecraft.getInstance().gui.setScreen(new Setup(game));
-                }).bounds(x + 8 + i % 2 * 104, y + 56 + i / 2 * 17, 100, 16).build());
+                }).bounds(x + 8 + i % 2 * 104, y + 56 + i / 2 * 15, 100, 14).build());
                 shown.put(button, game);
                 i++;
             }
@@ -203,6 +205,7 @@ public class Events implements ClientModInitializer {
             g.pose().translate((float) x, (float) y);
             g.pose().scale(scale, scale);
             if (knockout() || demo == Mode.SWEEPER || demo == Mode.LAST) stage(g, now);
+            else if (racing()) { int k = 0; for (var e : racers.entrySet()) e.setValue((int) ((now / 30 + k++ * 23) % 100)); track(g, now); }
             else { hall(g, now); crowd(g, now); }
             g.pose().popMatrix();
             g.disableScissor();
@@ -308,6 +311,10 @@ public class Events implements ClientModInitializer {
                     .then(literal("off").executes(c -> { disconnect(); return say("Twitch chat off."); }))
                     .then(argument("channel", StringArgumentType.word()).executes(c -> connect(StringArgumentType.getString(c, "channel")))))
                 .then(literal("elytra").executes(c -> party(Mode.ELYTRA, "ELYTRA RACE")))
+                .then(literal("meteor").executes(c -> party(Mode.METEOR, "METEOR SHOWER")))
+                .then(literal("ice").executes(c -> party(Mode.ICE, "ICE BREAK")))
+                .then(literal("boat").executes(c -> party(Mode.BOAT, "BOAT RACE")))
+                .then(literal("pig").executes(c -> party(Mode.PIG, "PIG RACE")))
                 .then(literal("tnt").executes(c -> party(Mode.TNT, "TNT TAG")))
                 .then(literal("anvil").executes(c -> party(Mode.ANVIL, "ANVIL DROP")))
                 .then(literal("spleef").executes(c -> party(Mode.SPLEEF, "SPLEEF")))
@@ -381,7 +388,8 @@ public class Events implements ClientModInitializer {
     }
 
     boolean knockout() { return mode == Mode.WARDEN || mode == Mode.CREEPER || mode == Mode.LAVA || mode == Mode.BUMPER
-        || mode == Mode.TNT || mode == Mode.ANVIL || mode == Mode.SPLEEF; }
+        || mode == Mode.TNT || mode == Mode.ANVIL || mode == Mode.SPLEEF || mode == Mode.METEOR || mode == Mode.ICE; }
+    boolean racing() { return mode == Mode.RACE || mode == Mode.TUMBLE || mode == Mode.ELYTRA || mode == Mode.BOAT || mode == Mode.PIG; }
     // theme: border, inside, sky top, sky bottom, floor light, floor dark
     static final String[] THEMES = {"Royal", "Summer", "Christmas", "Easter"};
     static final String[] DECOR = {"★", "☀", "❄", "✿"};
@@ -519,6 +527,7 @@ public class Events implements ClientModInitializer {
             flying.put(out, System.currentTimeMillis());
             feed.add(out + " was knocked out");
             say(out + (mode == Mode.TNT ? " went boom!" : mode == Mode.ANVIL ? " got squashed!"
+                : mode == Mode.METEOR ? " got hit by a meteor!" : mode == Mode.ICE ? " fell through the ice!"
                 : mode == Mode.SPLEEF ? " fell through the floor!" : mode == Mode.BUMPER ? " got bumped off!" : mode == Mode.WARDEN ? " was too loud and got sonic boomed!"
                 : mode == Mode.CREEPER ? " got blown up!" : " fell in the lava!"));
             }
@@ -529,7 +538,7 @@ public class Events implements ClientModInitializer {
             for (String n : names) if (rng.nextInt(4) == 0) hit.add(n);
             if (hit.size() == names.size()) return; // everyone jumped late: replay the sweep
             for (String n : hit) { racers.remove(n); feed.add(n + " got swept"); say(n + " got swept!"); }
-        } else if (mode == Mode.TUMBLE || mode == Mode.ELYTRA) {
+        } else if (racing()) {
             for (String n : names) {
                 if (mode == Mode.TUMBLE && racers.get(n) > 0 && rng.nextInt(20) == 0) { racers.put(n, 0); say(n + " got knocked off!"); }
                 else racers.merge(n, 3 + rng.nextInt(8), Integer::sum);
@@ -550,7 +559,7 @@ public class Events implements ClientModInitializer {
         var me = Minecraft.getInstance().player;
         if (me == null || who.equals(me.getName().getString()) || System.currentTimeMillis() >= end) return;
         String s = text.trim().toLowerCase();
-        if ((mode == Mode.RACE || mode == Mode.BRIDGE || mode == Mode.LAST || mode == Mode.SWEEPER || mode == Mode.TUMBLE || mode == Mode.HILL || mode == Mode.ELYTRA || knockout()) && s.equals("join")) enter(who);
+        if ((mode == Mode.RACE || mode == Mode.BRIDGE || mode == Mode.LAST || mode == Mode.SWEEPER || mode == Mode.TUMBLE || mode == Mode.HILL || mode == Mode.ELYTRA || mode == Mode.BOAT || mode == Mode.PIG || knockout()) && s.equals("join")) enter(who);
         if ((mode == Mode.GUESS || mode == Mode.SCRAMBLE) && s.equals(answer)) finish(who + " WINS!");
         if (mode == Mode.AUCTION && s.startsWith("bid ")) {
             long v = money(s.substring(4));
@@ -582,6 +591,11 @@ public class Events implements ClientModInitializer {
         var skin = Minecraft.getInstance().playerSkinRenderCache()
             .getOrDefault(ResolvableProfile.createUnresolved(ign)).playerSkin().body().texturePath();
         int step = moving && System.currentTimeMillis() / 150 % 2 == 0 ? 1 : 0;
+        for (int k = 2; k >= 0; k--) { // shaded side faces, stepped back to look solid
+            side(g, skin, x + 6 + k, y - k - 1, 16 + k * 2, 8, 4);
+            side(g, skin, x + 6 + k, y + 3 - k, 28 + k, 20, 6);
+            side(g, skin, x + 4 + k, y + 9 - k, 8 + k, 20, 6);
+        }
         part(g, skin, x + 2, y, 8, 8, 4, 4);                  // head
         part(g, skin, x + 2, y, 40, 8, 4, 4);                 // hat
         part(g, skin, x + 2, y + 4, 20, 20, 4, 6);            // body
@@ -602,6 +616,10 @@ public class Events implements ClientModInitializer {
         part(g, skin, x + 6, y + 4, 44, 52, 2, 6);
         part(g, skin, x + 2, y + 10, 12, 20, 2, 6);
         part(g, skin, x + 4, y + 10, 28, 52, 2, 6);
+    }
+
+    static void side(GuiGraphicsExtractor g, Identifier skin, int x, int y, int u, int v, int h) {
+        g.blit(RenderPipelines.GUI_TEXTURED, skin, x, y, u, v, 1, h, 1, h * 2, 64, 64, 0xFF808080);
     }
 
     static void part(GuiGraphicsExtractor g, Identifier skin, int x, int y, int u, int v, int w, int h) {
@@ -647,7 +665,7 @@ public class Events implements ClientModInitializer {
             g.fill(sx(-half, z), y + 12, sx(half, z), y + 14, 0xFF2A1840); // platform thickness
             for (int ix = (int) Math.floor(-half / tile); ix * tile < half; ix++) {
                 int dark = ix + (int) Math.floor(z / tile) & 1;
-                String tex = mode == Mode.LAVA ? (dark == 0 ? "netherrack" : "blackstone")
+                String tex = mode == Mode.ICE ? (dark == 0 ? "ice" : "packed_ice") : mode == Mode.LAVA ? (dark == 0 ? "netherrack" : "blackstone")
                     : mode == Mode.WARDEN ? (dark == 0 ? "deepslate_tiles" : "deepslate") : BLOCKS[theme][dark];
                 int left = sx(Math.max(-half, ix * tile), z), right = sx(Math.min(half, (ix + 1) * tile), z);
                 double mid = (ix + 0.5) * tile;
@@ -713,7 +731,11 @@ public class Events implements ClientModInitializer {
                     block(g, "anvil", -9, ay, 18, 5, 0, 5, -1);
                     block(g, "anvil", -4, ay + 5, 8, 4, 5, 5, -1);
                     block(g, "anvil", -7, ay + 9, 14, 4, 11, 5, -1);
-                } else if (mode == Mode.SPLEEF) { // cracking floor
+                } else if (mode == Mode.METEOR) {
+                    int my = -90 + fall / 22;
+                    block(g, "magma", -7, my, 14, 14, 0, 16, -1);
+                    g.fill(-3, my - 14, 3, my, 0x80FF9A1F);
+                } else if (mode == Mode.SPLEEF || mode == Mode.ICE) { // cracking floor
                     int crack = 3 + fall / 150;
                     g.fill(-crack, 0, crack, 4, 0xFF140A20);
                 }
@@ -815,6 +837,43 @@ public class Events implements ClientModInitializer {
                 g.text(mc.font, names.get(n), px - half, ty, 0xFFFFFFFF);
             }
         }
+    }
+
+    // Race track running away from the camera
+    void track(GuiGraphicsExtractor g, long now) {
+        var mc = Minecraft.getInstance();
+        int w = g.guiWidth(), h = g.guiHeight(), cx = w / 2, far = (int) (h * 0.34), near = h - 8;
+        g.fillGradient(0, 0, w, far, 0xFF4FA8FF, 0xFFCDEBFF);
+        boolean water = mode == Mode.BOAT;
+        for (int y = far; y < h; y += 2) {
+            double t = (y - far) / (double) (near - far), half = w * (0.12 + 0.36 * t);
+            boolean stripe = ((int) (600 / (y - far + 14) + now / 150) & 1) == 0;
+            g.fill(0, y, w, y + 2, stripe ? 0xFF4C9A3B : 0xFF458C35);
+            g.fill(cx - (int) half, y, cx + (int) half, y + 2, water ? (stripe ? 0xFF2F7DE1 : 0xFF2A6FCC) : (stripe ? 0xFFB5793F : 0xFFA56C36));
+            for (int k = -1; k <= 1; k += 2) g.fill(cx + k * (int) half - 2, y, cx + k * (int) half + 2, y + 2, stripe ? 0xFFFFFFFF : 0xFFE8394A);
+        }
+        for (int i = 0; i < 14; i++) g.fill(cx - w * 7 / 56 + i * w / 56, far + 6, cx - w * 6 / 56 + i * w / 56, far + 12, i % 2 == 0 ? 0xFF000000 : 0xFFFFFFFF);
+        var list = new ArrayList<>(racers.entrySet().stream().sorted((a, b) -> b.getValue() - a.getValue()).limit(10).toList());
+        var lanes = new ArrayList<>(racers.keySet()).stream().filter(n -> list.stream().anyMatch(e -> e.getKey().equals(n))).toList();
+        for (var e : list) { // leader first, so nearer players are drawn on top
+            double p = Math.min(100, e.getValue()) / 100.0, t = 0.95 - 0.85 * p;
+            int lane = lanes.indexOf(e.getKey());
+            int py = far + (int) (t * (near - far)), px = cx + (int) ((lane - (lanes.size() - 1) / 2.0) * w * (0.12 + 0.36 * t) * 1.8 / Math.max(1, lanes.size()));
+            float size = (float) (h / 270.0 * (0.8 + 2.0 * t));
+            int bob = (int) ((now / 120 + lane) % 2);
+            g.pose().pushMatrix();
+            g.pose().translate((float) px, (float) py);
+            g.pose().scale(size, size);
+            g.fill(-9, -2, 9, 2, 0x60000000);
+            if (mode == Mode.ELYTRA) for (int k = 0; k < 8; k++) g.fill(-5 - k, -20 + k, 5 + k, -19 + k, 0xFFB0A8D8);
+            backBody(g, e.getKey(), -4, (mode == Mode.ELYTRA ? -22 : water ? -16 : -18) - bob);
+            if (water) { g.fill(-10, -5, 10, 0, 0xFF8A5A2B); g.fill(-10, -5, 10, -4, 0xFFB98145); }
+            if (mode == Mode.PIG) { g.fill(-8, -8, 8, -1, 0xFFF0A0A8); g.fill(-7, -1, -4, 2, 0xFFD8808C); g.fill(4, -1, 7, 2, 0xFFD8808C); }
+            g.pose().popMatrix();
+            String name = e.getKey();
+            g.text(mc.font, name, px - mc.font.width(name) / 2, py - (int) (22 * size) - 10, 0xFFFFFFFF);
+        }
+        bigText(g, title, cx, far / 3, 2f, 0xFFFFE23D);
     }
 
     static final int[] CARS = {0xFFE8394A, 0xFFFF9A1F, 0xFF9B4DFF, 0xFF2FBF71, 0xFF2F8CFF, 0xFFFFD23F};
@@ -1030,8 +1089,8 @@ public class Events implements ClientModInitializer {
             }
         }
 
-        boolean luck = mode == Mode.ELYTRA || knockout() || mode == Mode.SWEEPER || mode == Mode.TUMBLE || mode == Mode.HILL;
-        if (luck && over && now - lastStep > (mode == Mode.SWEEPER || knockout() ? 1500 : mode == Mode.TUMBLE || mode == Mode.ELYTRA ? 350 : 700)) {
+        boolean luck = mode == Mode.ELYTRA || mode == Mode.BOAT || mode == Mode.PIG || knockout() || mode == Mode.SWEEPER || mode == Mode.TUMBLE || mode == Mode.HILL;
+        if (luck && over && now - lastStep > (mode == Mode.SWEEPER || knockout() ? 1500 : racing() && mode != Mode.RACE ? 350 : 700)) {
             lastStep = now;
             round();
         }
@@ -1040,6 +1099,7 @@ public class Events implements ClientModInitializer {
 
         if (mode != Mode.NONE && mode != Mode.AUCTION && !over && mode != Mode.GUESS && mode != Mode.SCRAMBLE) { card(g, now); return; }
 
+        if (over && racing()) { track(g, now); return; }
         boolean inHall = mode != Mode.NONE && mode != Mode.AUCTION && (over || mode == Mode.GUESS || mode == Mode.SCRAMBLE);
         if (inHall) { hall(g, now); crowd(g, now); }
 
