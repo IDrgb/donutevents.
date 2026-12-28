@@ -157,9 +157,12 @@ public class Events implements ClientModInitializer {
             int x = width / 2 - 190, y = height / 2 - 132;
             long now = System.currentTimeMillis();
             int glow = java.awt.Color.HSBtoRGB((now % 4000) / 4000f, 0.6f, 1f);
-            g.fill(x - 3, y - 3, x + 383, y + 243, edge());
+            g.fill(x - 3, y - 3, x + 383, y, edge());
+            g.fill(x - 3, y + 240, x + 383, y + 243, edge());
+            g.fill(x - 3, y, x, y + 240, edge());
+            g.fill(x + 380, y, x + 383, y + 240, edge());
             g.fill(x, y, x + 380, y + 240, inside());
-            g.fill(x, y, x + 380, y + 24, COLOURS[theme][2]);
+            g.fill(x, y, x + 380, y + 24, COLOURS[theme][2] & 0x00FFFFFF | 0x60000000);
             for (int bx = 0; bx < 380; bx += 16) // stone brick trim
                 block(g, "deepslate_bricks", x + bx, y + 232, Math.min(16, 380 - bx), 8, 0, 8, -1);
             for (int i = 0; i < 40; i++) { // drifting sparkles
@@ -442,7 +445,7 @@ public class Events implements ClientModInitializer {
     static final String[] ACCENTS = {"Theme", "Purple", "Blue", "Red", "Green", "Orange", "Pink", "Cyan"};
     static final int[] ACCENT = {0, 0xFFA855F7, 0xFF3B82F6, 0xFFEF4444, 0xFF22C55E, 0xFFF97316, 0xFFEC4899, 0xFF06B6D4};
     int edge() { return colour == 0 ? COLOURS[theme][0] : ACCENT[colour]; }
-    int inside() { return (colour == 0 ? COLOURS[theme][1] : shade(ACCENT[colour], 0.5)) & 0x00FFFFFF | 0x90000000; }
+    int inside() { return (colour == 0 ? COLOURS[theme][1] : shade(ACCENT[colour], 0.5)) & 0x00FFFFFF | 0x50000000; }
     long startBal = -1, nowBal = -1, balWait;
     static final Pattern BALANCE = Pattern.compile("(?i)(?:balance|you have)\\D{0,12}?([\\d,]+(?:\\.\\d+)?)\\s?([kmb]?)\\b");
 
@@ -467,9 +470,11 @@ public class Events implements ClientModInitializer {
         var f = mc.font;
         int w = 156, x = cardSpot == 1 ? 6 : cardSpot == 2 ? g.guiWidth() / 2 - w / 2 : g.guiWidth() - w - 6;
         int y = cardSpot == 2 ? 20 : 34, c = edge();
-        g.fill(x, y - 2, x + w, y + 82, c);
-        g.fill(x - 2, y, x + w + 2, y + 80, c);
-        g.fillGradient(x, y, x + w, y + 80, shade(c, 0.6) & 0xE8FFFFFF, shade(c, 0.22) & 0xE8FFFFFF);
+        g.fill(x, y - 2, x + w, y, c);
+        g.fill(x, y + 80, x + w, y + 82, c);
+        g.fill(x - 2, y, x, y + 80, c);
+        g.fill(x + w, y, x + w + 2, y + 80, c);
+        g.fillGradient(x, y, x + w, y + 80, shade(c, 0.6) & 0x70FFFFFF, shade(c, 0.22) & 0x70FFFFFF);
         String head = (prize.isEmpty() ? "FREE" : prize.toUpperCase()) + " GIVEAWAY";
         g.text(f, "§l" + head, x + w / 2 - f.width("§l" + head) / 2, y + 5, 0xFFFFD23F);
         long left = Math.max(0, end - now), secs = (left + 999) / 1000;
@@ -804,7 +809,7 @@ public class Events implements ClientModInitializer {
     // First-person view down a grand hall
     void hall(GuiGraphicsExtractor g, long now) {
         int cx = g.guiWidth() / 2, h = g.guiHeight();
-        g.fill(0, 0, g.guiWidth(), h, inside() & 0x00FFFFFF | 0x48000000);
+        g.fill(0, 0, g.guiWidth(), h, inside() & 0x00FFFFFF | 0x20000000);
         bigText(g, title, cx, 24, 2.2f, 0xFFFFE23D);
         long left = (end - now + 999) / 1000;
         if (left > 0) bigText(g, String.valueOf(left), cx, 48, 3f, 0xFFFFFFFF);
@@ -1223,7 +1228,10 @@ public class Events implements ClientModInitializer {
         int gap = racers.isEmpty() ? 18 : Math.min(18, 180 / Math.min(10, racers.size())); // squeeze big lobbies
         if (!listing && !scene && !bridge) h = 52 + Math.min(10, racers.size()) * gap;
         int glow = java.awt.Color.HSBtoRGB((now % 4000) / 4000f, 0.6f, 1f);
-        g.fill(x - 2, y - 2, x + w + 2, y + h + 2, edge());
+        g.fill(x - 2, y - 2, x + w + 2, y, edge());
+        g.fill(x - 2, y + h, x + w + 2, y + h + 2, edge());
+        g.fill(x - 2, y, x, y + h, edge());
+        g.fill(x + w, y, x + w + 2, y + h, edge());
         g.fill(x, y, x + w, y + h, inside());
         g.text(mc.font, mc.font.plainSubstrByWidth(title, w - 12), x + 6, y + 6, 0xFFFF8AD8);
         String line = !result.isEmpty() ? result
