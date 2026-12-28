@@ -185,49 +185,53 @@ public class Events implements ClientModInitializer {
             if (game == null) { g.text(mc.font, "Hover a game to watch it", x + 232, y + 138, 0xFFCFC3E8); return; }
             g.text(mc.font, DECOR[theme] + " " + game[0], x + 224, y + 62, 0xFFFF8AD8);
             String cmd = game[1].split(" ")[1];
-            if (!game[2].equals("Other")) {
-                String modeName = cmd.equals("math") || cmd.equals("type") || cmd.equals("trivia") ? "SCRAMBLE" : cmd.toUpperCase();
-                livePreview(g, Mode.valueOf(modeName), game[0], x + 220, y + 80, now);
-            }
+            if (!game[2].equals("Other")) showcase(g, cmd, x + 220, y + 80, now);
             else preview(g, game, x + 236, y + 78, now);
             g.text(mc.font, mc.font.plainSubstrByWidth(game[3], 150), x + 224, y + 214, 0xFFFFE27A);
         }
 
-        // Runs the real arena with demo players, shrunk into the preview box
-        void livePreview(GuiGraphicsExtractor g, Mode demo, String name, int x, int y, long now) {
+        // Small scene with real Minecraft models, 152 x 130
+        void showcase(GuiGraphicsExtractor g, String cmd, int x, int y, long now) {
             var mc = Minecraft.getInstance();
-            var keep = new LinkedHashMap<>(racers);
-            var keepFlying = new HashMap<>(flying);
-            var keepFeed = new ArrayList<>(feed);
-            Mode oldMode = mode;
-            String oldTitle = Events.this.title, oldTarget = target;
-            long oldStep = lastStep;
-            int round = (int) (now / 1500 % 5);
-            String[] bots = {mc.player.getName().getString(), "Steve", "Alex", "Notch", "jeb_", "Dinnerbone"};
-            racers.clear(); flying.clear(); feed.clear();
-            mode = demo; Events.this.title = name.toUpperCase(); lastStep = now - now % 1500;
-            for (int i = 0; i < bots.length - round; i++) racers.put(bots[i], 0);
-            target = bots[0];
-            if (round > 0) flying.put(bots[bots.length - round], now - now % 1500);
-            int w = 152;
-            float scale = w / (float) g.guiWidth();
-            int h = (int) (g.guiHeight() * scale);
-            g.enableScissor(x, y, x + w, y + h);
-            g.pose().pushMatrix();
-            g.pose().translate((float) x, (float) y);
-            g.pose().scale(scale, scale);
-            previewing = true;
-            if (knockout() || demo == Mode.SWEEPER || demo == Mode.LAST) stage(g, now);
-            else if (racing()) { int k = 0; for (var e : racers.entrySet()) e.setValue((int) ((now / 30 + k++ * 23) % 100)); track(g, now); }
-            else { hall(g, now); crowd(g, now); }
-            g.pose().popMatrix();
-            g.disableScissor();
-            previewing = false;
-            racers.clear(); racers.putAll(keep);
-            flying.clear(); flying.putAll(keepFlying);
-            feed.clear(); feed.addAll(keepFeed);
-            mode = oldMode; Events.this.title = oldTitle; target = oldTarget; lastStep = oldStep;
-            g.text(mc.font, "§a● LIVE DEMO", x + 4, y + h + 6, 0xFFFFFFFF);
+            String me = mc.player.getName().getString();
+            int cx = x + 76, ground = y + 104, t = (int) (now % 2000);
+            g.fill(x, y, x + 152, y + 130, inside());
+            for (int dy = -18; dy <= 18; dy += 2) { // round platform
+                int half = (int) (70 * Math.sqrt(1 - dy * dy / 361.0));
+                int colour = cmd.equals("lava") ? 0xFFE8621A : cmd.equals("ice") ? 0xFFA9DCFF : cmd.equals("warden") ? 0xFF0F3E49
+                    : dy / 6 % 2 == 0 ? 0xFFE8F0FF : 0xFF8FA8E8;
+                g.fill(cx - half, ground + dy, cx + half, ground + dy + 2, colour);
+            }
+            String[] bots = {me, "Steve", "Alex"};
+            boolean racer = cmd.equals("race") || cmd.equals("tumble") || cmd.equals("boat") || cmd.equals("pig") || cmd.equals("elytra");
+            for (int i = 0; i < 3; i++) {
+                int px = cx - 40 + i * 40, py = ground + (i == 1 ? -6 : 6);
+                if (racer) px = x + 16 + (t / 16 + i * 37) % 120;
+                if (cmd.equals("elytra")) py -= 40 + (int) (8 * Math.sin(now / 250.0 + i));
+                if (cmd.equals("sweeper") && Math.abs(px - (x + t * 152 / 2000)) < 16) py -= 14;
+                if (cmd.equals("pig")) { model(g, "pig", px, py, 16, x + 152, py - 10); py -= 12; }
+                if ((cmd.equals("warden") || cmd.equals("creeper")) && i == 1) continue; // the mob stands here
+                if (!actor(g, bots[i], px, py, 18, racer ? x + 152 : cx, py - 40, cmd.equals("elytra")))
+                    body(g, bots[i], px - 4, py - 16, true);
+                if (cmd.equals("boat")) g.fill(px - 14, py - 8, px + 14, py, 0xFF8A5A2B);
+            }
+            if (cmd.equals("warden")) {
+                model(g, "warden", cx, ground + 4, 24, cx - 40 + t / 25, ground - 30);
+                if (t > 1200) for (int k = 1; k < 6; k++) g.fill(cx - k * 9, ground - 42 + k * 5, cx - k * 9 + 6, ground - 36 + k * 5, 0xFF39E6F0);
+            } else if (cmd.equals("creeper")) {
+                model(g, "creeper", cx + 30 - t * 60 / 2000, ground + 6, 24, x, ground - 20);
+                if (t > 1700) g.fill(cx - 46, ground - 30, cx - 22, ground - 6, 0xC0FFD060);
+            } else if (cmd.equals("sweeper")) g.fill(x + t * 152 / 2000, ground - 8, x + t * 152 / 2000 + 6, ground + 8, 0xFFFF4D9A);
+            else if (cmd.equals("tnt")) block(g, "tnt_side", cx - 7, ground - 62, 14, 14, 0, 16, -1);
+            else if (cmd.equals("anvil")) block(g, "anvil", cx - 9, y + t / 40, 18, 12, 0, 16, -1);
+            else if (cmd.equals("meteor")) block(g, "magma", cx - 8, y + t / 40, 16, 16, 0, 16, -1);
+            else if (cmd.equals("hill")) g.text(mc.font, "♛", cx - 3, ground - 60, 0xFFFFE27A);
+            else if (cmd.equals("bridge")) for (int i = 0; i < 5; i++) g.fill(x + 8 + i * 28, ground + 8, x + 30 + i * 28, ground + 18, 0xFF7FD8FF);
+            else if (!racer) {
+                String big = cmd.equals("math") ? "17 x 4 = ?" : cmd.equals("type") ? "qzkvbnm" : cmd.equals("guess") ? "1 - 100"
+                    : cmd.equals("scramble") ? "MONDIAD" : cmd.equals("trivia") ? "? ? ?" : "";
+                g.text(mc.font, big, cx - mc.font.width(big) / 2, y + 20, 0xFFFFE27A);
+            }
         }
 
         // A 120x130 animated sketch of the game, starring you
@@ -434,11 +438,11 @@ public class Events implements ClientModInitializer {
     int theme, cardSpot;
     String prize = "";
     long began;
-    int colour;
+    int colour = 2; // Blue
     static final String[] ACCENTS = {"Theme", "Purple", "Blue", "Red", "Green", "Orange", "Pink", "Cyan"};
     static final int[] ACCENT = {0, 0xFFA855F7, 0xFF3B82F6, 0xFFEF4444, 0xFF22C55E, 0xFFF97316, 0xFFEC4899, 0xFF06B6D4};
     int edge() { return colour == 0 ? COLOURS[theme][0] : ACCENT[colour]; }
-    int inside() { return colour == 0 ? COLOURS[theme][1] : shade(ACCENT[colour], 0.35) & 0xF0FFFFFF; }
+    int inside() { return (colour == 0 ? COLOURS[theme][1] : shade(ACCENT[colour], 0.5)) & 0x00FFFFFF | 0x90000000; }
     long startBal = -1, nowBal = -1, balWait;
     static final Pattern BALANCE = Pattern.compile("(?i)(?:balance|you have)\\D{0,12}?([\\d,]+(?:\\.\\d+)?)\\s?([kmb]?)\\b");
 
@@ -799,49 +803,11 @@ public class Events implements ClientModInitializer {
 
     // First-person view down a grand hall
     void hall(GuiGraphicsExtractor g, long now) {
-        int w = g.guiWidth(), h = g.guiHeight(), cx = w / 2, floor = (int) (h * 0.56);
-        for (int x = 0; x < w; x += 16)
-            for (int y = 0; y < floor; y += 16) block(g, "dark_oak_planks", x, y, 16, 16, 0, 16, 0xFFB08070);
-        g.fill(0, 0, w, h / 12, 0xFF5AB4FF); // sky through the roof
-        for (int x = 0; x < w; x += w / 7) g.fill(x, 0, x + 8, h / 12 + 4, 0xFF3A2416);
-        String[] glass = {"red", "yellow", "lime", "light_blue", "purple", "orange"};
-        for (int x : new int[] {cx - w / 5, cx + w / 5 - 14}) { // golden pillars
-            for (int y = h / 9; y < floor; y += 14) block(g, "gold_block", x, y, 14, 14, 0, 16, -1);
-        }
-        int backL = w / 4, backTop = h / 9;
-        int[] panes = {0xFFD62828, 0xFFFFC300, 0xFF2DC653, 0xFF00B4D8, 0xFF9D4EDD, 0xFFFF7B00};
-        for (int d = 0; d < backL; d += 3) { // d = distance in from the screen edge
-            double t = d / (double) backL, depth = t / (1.6 - 0.6 * t);
-            int top0 = (int) (backTop * t), bottom = (int) (h - (h - floor) * t), tall = bottom - top0;
-            int slot = (int) (depth * 11);
-            for (int side = 0; side < 2; side++) {
-                int x = side == 0 ? d : w - d - 3;
-                g.fill(x, top0, x + 3, bottom, shade(0xFF8E1B1B, 1.1 - 0.5 * t));
-                g.fill(x, top0, x + 3, top0 + tall / 14, 0xFFFFC83D);
-                g.fill(x, bottom - tall / 9, x + 3, bottom, shade(0xFF5A3418, 1.1 - 0.5 * t));
-                if (slot % 3 != 0) // tall mosaic windows
-                    for (int j = 0; j < 9; j++)
-                        g.fill(x, top0 + tall / 6 + j * tall / 15, x + 3, top0 + tall / 6 + (j + 1) * tall / 15 - 1,
-                            shade(panes[((int) (depth * 60) + j * 5) % 6], 1.05 - 0.35 * t));
-            }
-        }
-        int bw = w / 5, top = h / 6;
-        g.fill(cx - bw / 2 - 4, top - 4, cx + bw / 2 + 4, top + 46, 0xFFFFC83D);
-        g.fill(cx - bw / 2, top, cx + bw / 2, top + 42, 0xFF101010);
-        bigText(g, "THE GAME HALL", cx, top + 5, 0.9f, 0xFFFFE27A);
-        bigText(g, racers.size() + " PLAYERS", cx, top + 22, 1.2f, 0xFFFFFFFF);
-        for (int y = floor; y < h; y += 2) { // checkered floor and red carpet in perspective
-            double z = h * 0.9 / (y - floor + 8);
-            int tile = Math.max(2, (int) ((y - floor + 8) * 0.55));
-            for (int i = -w / tile / 2 - 1; i <= w / tile / 2; i++)
-                g.fill(cx + i * tile, y, cx + (i + 1) * tile, y + 2, (i + (int) (z * 4) & 1) == 0 ? 0xFFECECEC : 0xFF2A2A2A);
-            int carpet = 10 + (y - floor) / 2;
-            g.fill(cx - carpet - 2, y, cx + carpet + 2, y + 2, 0xFFFFC83D);
-            g.fill(cx - carpet, y, cx + carpet, y + 2, (int) (z * 8) % 2 == 0 ? 0xFFC1121F : 0xFFB00F1B);
-        }
-        bigText(g, title, cx, h / 6 + 50, 2.2f, 0xFFFFE23D);
+        int cx = g.guiWidth() / 2, h = g.guiHeight();
+        g.fill(0, 0, g.guiWidth(), h, inside() & 0x00FFFFFF | 0x48000000);
+        bigText(g, title, cx, 24, 2.2f, 0xFFFFE23D);
         long left = (end - now + 999) / 1000;
-        if (left > 0) bigText(g, String.valueOf(left), cx, h / 6 + 72, 3f, 0xFFFFFFFF);
+        if (left > 0) bigText(g, String.valueOf(left), cx, 48, 3f, 0xFFFFFFFF);
     }
 
     // Entrants standing in rows either side of the carpet, nearest drawn last
