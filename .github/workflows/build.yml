@@ -25,7 +25,7 @@ jobs:
           s = open(j).read()
           s = re.sub(r'p\.sendSystemMessage\((.*?)\);', r'p.displayClientMessage(\1, false);', s, flags=re.S)
           open(j, 'w').write(s)
-          edit(j, [('GuiGraphicsExtractor', 'GuiGraphics'), ('g.text(', 'g.drawString('), ('extractRenderState', 'render'),
+          edit(j, [('GuiGraphicsExtractor', 'GuiGraphics'), ('g.text(', 'g.drawString('), ('extractRenderState', 'render'),('extractEntity', 'render,Entity'),
               ('ClientCommands', 'ClientCommandManager'), ('gui.setScreen(', 'setScreen('), ('client.gui.screen()', 'client.screen')])
           edit('p1211/build.gradle', [('fabric-loom\'', 'fabric-loom-remap\''), ('0.161.2+26.2', '0.141.7+1.21.11'),
               ('com.mojang:minecraft:26.2"', 'com.mojang:minecraft:1.21.11"\n    mappings loom.officialMojangMappings()'),
