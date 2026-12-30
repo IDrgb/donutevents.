@@ -42,7 +42,7 @@ import java.util.regex.*;
 import static net.fabricmc.fabric.api.client.command.v2.ClientCommands.*;
 
 public class Events implements ClientModInitializer {
-    enum Mode { NONE, RACE, GUESS, SCRAMBLE, AUCTION, BRIDGE, LAST, SWEEPER, TUMBLE, HILL, WARDEN, CREEPER, LAVA, BUMPER, TNT, ANVIL, SPLEEF, ELYTRA, METEOR, ICE, BOAT, PIG }
+    enum Mode { NONE, RACE, GUESS, SCRAMBLE, AUCTION, BRIDGE, LAST, SWEEPER, TUMBLE, HILL, WARDEN, CREEPER, LAVA, BUMPER, TNT, ANVIL, SPLEEF, ELYTRA, METEOR, ICE, BOAT, PIG, CHESS }
     Mode mode = Mode.NONE;
     final Random rng = new Random();
     final Map<String, Integer> racers = new LinkedHashMap<>();
@@ -61,6 +61,7 @@ public class Events implements ClientModInitializer {
     // label, command, tab, preview text
     static final String[][] GAMES = {
         {"Elytra Race", "gw elytra", "Race", "Fly to the finish"},
+        {"Chess", "gw chess", "Brain", "Two players, type moves"},
         {"Meteor Shower", "gw meteor", "Elim", "Dodge the falling rocks"}, {"Ice Break", "gw ice", "Elim", "The ice cracks"},
         {"Boat Race", "gw boat", "Race", "Paddle to the line"}, {"Pig Race", "gw pig", "Race", "Ride your pig home"},
         {"TNT Tag", "gw tnt", "Elim", "Don't hold the TNT"}, {"Anvil Drop", "gw anvil", "Elim", "Watch your head"},
@@ -145,7 +146,7 @@ public class Events implements ClientModInitializer {
                         onClose();
                         Minecraft.getInstance().getConnection().sendCommand(game[1]);
                     } else Minecraft.getInstance().gui.setScreen(new Setup(game));
-                }).bounds(x + 8 + i % 2 * 104, y + 56 + i / 2 * 15, 100, 14).build());
+                }).bounds(x + 8 + i % 2 * 104, y + 56 + i / 2 * 14, 100, 13).build());
                 shown.put(button, game);
                 i++;
             }
@@ -232,7 +233,7 @@ public class Events implements ClientModInitializer {
             else if (cmd.equals("bridge")) for (int i = 0; i < 5; i++) g.fill(x + 8 + i * 28, ground + 8, x + 30 + i * 28, ground + 18, 0xFF7FD8FF);
             else if (!racer) {
                 String big = cmd.equals("math") ? "17 x 4 = ?" : cmd.equals("type") ? "qzkvbnm" : cmd.equals("guess") ? "1 - 100"
-                    : cmd.equals("scramble") ? "MONDIAD" : cmd.equals("trivia") ? "? ? ?" : "";
+                    : cmd.equals("scramble") ? "MONDIAD" : cmd.equals("trivia") ? "? ? ?" : cmd.equals("chess") ? "♔ vs ♚" : "";
                 g.text(mc.font, big, cx - mc.font.width(big) / 2, y + 20, 0xFFFFE27A);
             }
         }
@@ -337,8 +338,15 @@ public class Events implements ClientModInitializer {
                     .then(argument("channel", StringArgumentType.word()).executes(c -> connect(StringArgumentType.getString(c, "channel")))))
                 .then(literal("elytra").executes(c -> party(Mode.ELYTRA, "ELYTRA RACE")))
                 .then(literal("lowlag").executes(c -> {
-                    modelLimit = modelLimit == 0 ? 100 : 0;
+                    modelLimit = modelLimit == 0 ? 8 : 0;
                     return say(modelLimit == 0 ? "Low lag on: flat characters." : "Low lag off: 3D players.");
+                }))
+                .then(literal("chess").executes(c -> {
+                    start(Mode.CHESS, "CHESS", 120);
+                    String[] rows = {"rnbqkbnr", "pppppppp", "        ", "        ", "        ", "        ", "PPPPPPPP", "RNBQKBNR"};
+                    for (int r = 0; r < 8; r++) board[r] = rows[r].toCharArray();
+                    whiteTurn = true; lastMove = "";
+                    return copy("Free giveaway chess! First two to type 'join' play. Move like e2e4.");
                 }))
                 .then(literal("meteor").executes(c -> party(Mode.METEOR, "METEOR SHOWER")))
                 .then(literal("ice").executes(c -> party(Mode.ICE, "ICE BREAK")))
@@ -590,7 +598,8 @@ public class Events implements ClientModInitializer {
         var me = Minecraft.getInstance().player;
         if (me == null || who.equals(me.getName().getString()) || System.currentTimeMillis() >= end) return;
         String s = text.trim().toLowerCase();
-        if ((mode == Mode.RACE || mode == Mode.BRIDGE || mode == Mode.LAST || mode == Mode.SWEEPER || mode == Mode.TUMBLE || mode == Mode.HILL || mode == Mode.ELYTRA || mode == Mode.BOAT || mode == Mode.PIG || knockout()) && s.equals("join")) enter(who);
+        if ((mode == Mode.RACE || mode == Mode.BRIDGE || mode == Mode.LAST || mode == Mode.SWEEPER || mode == Mode.TUMBLE || mode == Mode.HILL || mode == Mode.ELYTRA || mode == Mode.BOAT || mode == Mode.PIG || mode == Mode.CHESS || knockout()) && s.equals("join")) enter(who);
+        if (mode == Mode.CHESS) move(who, s);
         if ((mode == Mode.GUESS || mode == Mode.SCRAMBLE) && s.equals(answer)) finish(who + " WINS!");
         if (mode == Mode.AUCTION && s.startsWith("bid ")) {
             long v = money(s.substring(4));
@@ -702,7 +711,7 @@ public class Events implements ClientModInitializer {
                 double mid = (ix + 0.5) * tile;
                 double light = 0.55 + 0.25 * (z + 1) + 0.25 * Math.max(0, 1 - 2 * (mid * mid + z * z)); // spotlight
                 int v = (int) Math.floorMod((long) Math.floor(z / tile * 16), 16L);
-                block(g, tex, left, y, right - left, 2, v, 1, shade(0xFFFFFF, Math.min(1, light)));
+                g.fill(left, y, right, y + 2, shade(mode == Mode.LAVA ? (dark == 0 ? 0xFFE8621A : 0xFF5A1E10) : COLOURS[theme][4 + dark], Math.min(1, light)));
             }
         }
         for (int i = -1; i <= 1; i += 2) { // sweeping light beams
@@ -968,7 +977,7 @@ public class Events implements ClientModInitializer {
         public int getFallFlyingTicks() { return gliding ? 20 : 0; }
     }
 
-    int modelLimit = 100; // /gw lowlag sets this to 0
+    int modelLimit = 8; // /gw lowlag sets this to 0
     final Map<String, Actor> actors = new HashMap<>();
 
     // Draws a real 3D player with feet at (px, py). False means use the flat drawing instead
@@ -1127,9 +1136,88 @@ public class Events implements ClientModInitializer {
         }
     }
 
+    final char[][] board = new char[8][8]; // capitals are white
+    boolean whiteTurn;
+    String lastMove = "";
+
+    // Normal piece moves; take the king to win (no castling or en passant)
+    void move(String who, String text) {
+        var names = new ArrayList<>(racers.keySet());
+        Matcher m = Pattern.compile("^([a-h])([1-8])\\s?([a-h])([1-8])$").matcher(text);
+        if (names.size() < 2 || !who.equals(names.get(whiteTurn ? 0 : 1)) || !m.find()) return;
+        int c = m.group(1).charAt(0) - 'a', r = '8' - m.group(2).charAt(0);
+        int tc = m.group(3).charAt(0) - 'a', tr = '8' - m.group(4).charAt(0);
+        char piece = board[r][c], taken = board[tr][tc];
+        if (piece == ' ' || Character.isUpperCase(piece) != whiteTurn) return;
+        if (taken != ' ' && Character.isUpperCase(taken) == whiteTurn) return;
+        if (!legal(Character.toLowerCase(piece), r, c, tr, tc)) return;
+        board[tr][tc] = piece;
+        board[r][c] = ' ';
+        if (piece == 'P' && tr == 0) board[tr][tc] = 'Q';
+        if (piece == 'p' && tr == 7) board[tr][tc] = 'q';
+        lastMove = who + ": " + m.group(1) + m.group(2) + " to " + m.group(3) + m.group(4);
+        whiteTurn = !whiteTurn;
+        if (Character.toLowerCase(taken) == 'k') finish(who + " WINS!");
+    }
+
+    boolean legal(char type, int r, int c, int tr, int tc) {
+        int dr = tr - r, dc = tc - c, ar = Math.abs(dr), ac = Math.abs(dc);
+        if (ar + ac == 0) return false;
+        if (type == 'n') return ar * ac == 2;
+        if (type == 'k') return ar <= 1 && ac <= 1;
+        if (type == 'p') {
+            int forward = whiteTurn ? -1 : 1, home = whiteTurn ? 6 : 1;
+            if (ac == 1) return dr == forward && board[tr][tc] != ' ';
+            if (ac != 0 || board[tr][tc] != ' ') return false;
+            return dr == forward || r == home && dr == 2 * forward && board[r + forward][c] == ' ';
+        }
+        boolean straight = dr == 0 || dc == 0, diagonal = ar == ac;
+        if (type == 'r' && !straight || type == 'b' && !diagonal || type == 'q' && !straight && !diagonal) return false;
+        for (int k = 1; k < Math.max(ar, ac); k++) // nothing may be in the way
+            if (board[r + k * Integer.signum(dr)][c + k * Integer.signum(dc)] != ' ') return false;
+        return true;
+    }
+
+    void chess(GuiGraphicsExtractor g, long now) {
+        var mc = Minecraft.getInstance();
+        var names = new ArrayList<>(racers.keySet());
+        int size = Math.max(14, g.guiHeight() / 12), x = g.guiWidth() / 2 - size * 4, y = g.guiHeight() / 2 - size * 4;
+        g.fill(x - 4, y - 4, x + size * 8 + 4, y + size * 8 + 4, edge());
+        for (int r = 0; r < 8; r++) for (int c = 0; c < 8; c++) {
+            int px = x + c * size, py = y + r * size;
+            g.fill(px, py, px + size, py + size, (r + c) % 2 == 0 ? 0xE0EEEED2 : 0xE0769656);
+            int i = "kqrbnp".indexOf(Character.toLowerCase(board[r][c]));
+            if (i >= 0) bigText(g, "♚♛♜♝♞♟".substring(i, i + 1), px + size / 2, py + 2, (size - 3) / 9f,
+                Character.isUpperCase(board[r][c]) ? 0xFFFFFFFF : 0xFF101010);
+        }
+        for (int i = 0; i < 8; i++) {
+            g.text(mc.font, String.valueOf((char) ('a' + i)), x + i * size + size / 2 - 2, y + size * 8 + 6, 0xFFFFFFFF);
+            g.text(mc.font, String.valueOf(8 - i), x - 12, y + i * size + size / 2 - 4, 0xFFFFFFFF);
+        }
+        for (int i = 0; i < 2; i++) { // white at the bottom, black at the top
+            String label = (i == (whiteTurn ? 0 : 1) ? "§e▶ " : "") + (i == 0 ? "White: " : "Black: ") + names.get(i);
+            g.text(mc.font, label, x, i == 0 ? y + size * 8 + 18 : y - 16, 0xFFFFFFFF);
+        }
+        g.text(mc.font, lastMove, x + size * 8 + 10, y + 4, 0xFFFFE27A);
+    }
+
+    // When the clock runs out, the most pieces' worth wins
+    void endChess() {
+        var names = new ArrayList<>(racers.keySet());
+        if (names.size() < 2) { finish("Not enough players."); return; }
+        int score = 0;
+        for (char[] row : board) for (char p : row) {
+            int i = "pnbrq".indexOf(Character.toLowerCase(p));
+            if (i >= 0) score += (Character.isUpperCase(p) ? 1 : -1) * new int[] {1, 3, 3, 5, 9}[i];
+        }
+        finish(score == 0 ? "Draw!" : names.get(score > 0 ? 0 : 1) + " WINS!");
+    }
+
     void enter(String ign) {
+        if (mode == Mode.CHESS && racers.size() >= 2) return;
         if (racers.size() >= 100 || racers.putIfAbsent(ign, 0) != null) return;
         joinedAt.put(ign, System.currentTimeMillis());
+        if (mode == Mode.CHESS && racers.size() == 2) end = System.currentTimeMillis() + 600_000;
         var p = Minecraft.getInstance().player;
         if (p != null) p.sendSystemMessage(Component.literal("§d[Events] §f").append(head(ign)).append(Component.literal(" §aentered!")));
     }
@@ -1142,7 +1230,7 @@ public class Events implements ClientModInitializer {
             boolean joinGame = mode != Mode.NONE && mode != Mode.GUESS && mode != Mode.SCRAMBLE && mode != Mode.AUCTION;
             boolean answerGame = mode == Mode.GUESS || mode == Mode.SCRAMBLE;
             if ((joinGame || answerGame) && open && racers.size() < 100 && entered.add(user)) enter(m.group(1));
-        } else if ((mode == Mode.GUESS || mode == Mode.SCRAMBLE) && igns.containsKey(user)) {
+        } else if ((mode == Mode.GUESS || mode == Mode.SCRAMBLE || mode == Mode.CHESS) && igns.containsKey(user)) {
             handle(igns.get(user), text);
         }
     }
@@ -1212,6 +1300,11 @@ public class Events implements ClientModInitializer {
         }
 
         if (over && (knockout() || mode == Mode.SWEEPER || mode == Mode.LAST)) { stage(g, now); return; }
+
+        if (mode == Mode.CHESS) {
+            if (over) { endChess(); return; }
+            if (racers.size() >= 2) { chess(g, now); return; }
+        }
 
         if (mode != Mode.NONE && mode != Mode.AUCTION && !over && mode != Mode.GUESS && mode != Mode.SCRAMBLE) { card(g, now); return; }
 
